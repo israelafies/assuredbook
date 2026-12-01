@@ -1182,8 +1182,17 @@ function showToast(message,isError){
   document.body.appendChild(el);
   setTimeout(()=>el.remove(),2600);
 }
+// Meta Pixel helpers. They do nothing when no Pixel ID is set.
+function track(name,params,eventId){
+  if(window.fbq)window.fbq('track',name,params||{},eventId?{eventID:eventId}:{});
+}
+function trackOnce(key,name,params,eventId){
+  if(!window.fbq)return;
+  try{if(localStorage.getItem(key))return;localStorage.setItem(key,'1');}catch(err){}
+  track(name,params,eventId);
+}
 </script>
-${pixelId ? `<script>!function(f,b,e,v,n,t,s){if(f.fbq)return;n=f.fbq=function(){n.callMethod?n.callMethod.apply(n,arguments):n.queue.push(arguments)};if(!f._fbq)f._fbq=n;n.push=n;n.loaded=!0;n.version='2.0';n.queue=[];t=b.createElement(e);t.async=!0;t.src=v;s=b.getElementsByTagName(e)[0];s.parentNode.insertBefore(t,s)}(window,document,'script','https://connect.facebook.net/en_US/fbevents.js');fbq('init','${e(pixelId)}');fbq('track','PageView');</script>` : ''}
+${pixelId ? `<script>!function(f,b,e,v,n,t,s){if(f.fbq)return;n=f.fbq=function(){n.callMethod?n.callMethod.apply(n,arguments):n.queue.push(arguments)};if(!f._fbq)f._fbq=n;n.push=n;n.loaded=!0;n.version='2.0';n.queue=[];t=b.createElement(e);t.async=!0;t.src=v;s=b.getElementsByTagName(e)[0];s.parentNode.insertBefore(t,s)}(window,document,'script','https://connect.facebook.net/en_US/fbevents.js');fbq('set','autoConfig',false,'${e(pixelId)}');fbq('init','${e(pixelId)}');fbq('track','PageView');</script>` : ''}
 </head>
 <body class="antialiased bg-gray-50 text-slate-900">
 ${currentUser ? adminNav(currentUser, csrf) : ''}
@@ -1224,7 +1233,7 @@ function view404(env, csrf, currentUser) {
   });
 }
 
-function viewQuizLanding(quiz, csrf) {
+function viewQuizLanding(quiz, csrf, pixelId) {
   const theme = quizTheme(quiz.template);
   const scale = textScale(quiz.text_scale);
   const heroImgClass = imageSizeClass(quiz.hero_image_size);
@@ -1401,6 +1410,7 @@ function quizFunnel(slug){
           referrer:document.referrer||''
         }});
         this.attemptId=data.attempt_id;
+        trackOnce('pixel_lead_'+this.attemptId,'Lead',{},'lead-'+this.attemptId);
         localStorage.setItem('attempt_'+this.slug,this.attemptId);
         const qdata=await apiFetch('/api/quiz/'+this.slug+'/questions');
         this.questions=qdata.questions;
@@ -1446,12 +1456,13 @@ function quizFunnel(slug){
   return pageLayout({
     title: quiz.title + ' — ' + (quiz.brand_name || 'Quiz'),
     description: quiz.description || '',
+    pixelId,
     csrf,
     body,
   });
 }
 
-function viewQuizResult({ attempt, lead, quiz, resolved, whatsappNumber, resultUrl, csrf }) {
+function viewQuizResult({ attempt, lead, quiz, resolved, whatsappNumber, resultUrl, csrf, pixelId }) {
   const content = resolved.content || {};
   const headline = content.headline || 'Your Result';
   const explanation = content.explanation || '';
@@ -1538,7 +1549,444 @@ function share(platform){
 }
 </script>`;
 
-  return pageLayout({ title: headline, description: explanation.slice(0, 160), csrf, body });
+  return pageLayout({ title: 'Your result', description: '', pixelId, csrf, body });
+}
+
+// ---------------------------------------------------------------------------
+// Offer page, Paystack checkout, Meta Conversions API
+// ---------------------------------------------------------------------------
+const OFFER_DEFAULT_PRICE_NAIRA = 2000;
+const OFFER_DEFAULT_PRODUCT = 'Rest & Assured';
+const META_GRAPH_VERSION = 'v26.0';
+
+async function public_pixel_id(env) {
+  const id = String(await setting_get(env, 'meta_pixel_id', '')).trim();
+  return /^[0-9]{1,20}$/.test(id) ? id : '';
+}
+
+async function offer_settings(env) {
+  const price = parseInt(await setting_get(env, 'offer_price_naira', ''), 10);
+  return {
+    enabled: (await setting_get(env, 'offer_enabled', '1')) !== '0',
+    price: Number.isInteger(price) && price >= 100 ? price : OFFER_DEFAULT_PRICE_NAIRA,
+    productName: (await setting_get(env, 'offer_product_name', '')) || OFFER_DEFAULT_PRODUCT,
+    deliveryUrl: await setting_get(env, 'offer_delivery_url', ''),
+  };
+}
+
+function formatNaira(n) { return '₦' + Number(n).toLocaleString('en-NG'); }
+
+// Creates the purchases table on first use. It never drops or changes existing tables.
+async function ensure_purchases_table(env) {
+  await env.DB.prepare(
+    `CREATE TABLE IF NOT EXISTS purchases (
+      reference TEXT PRIMARY KEY,
+      attempt_id TEXT NOT NULL,
+      quiz_id INTEGER,
+      email TEXT NOT NULL,
+      phone TEXT,
+      amount_kobo INTEGER NOT NULL,
+      product_name TEXT,
+      status TEXT NOT NULL DEFAULT 'pending',
+      origin TEXT,
+      fbp TEXT,
+      fbc TEXT,
+      ip_address TEXT,
+      user_agent TEXT,
+      capi_sent_at TEXT,
+      paid_at TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    )`
+  ).run();
+}
+
+async function purchase_find(env, reference) {
+  return env.DB.prepare('SELECT * FROM purchases WHERE reference = ?').bind(reference).first();
+}
+
+async function paystack_request(env, path, options = {}) {
+  const res = await fetch('https://api.paystack.co' + path, {
+    method: options.method || 'GET',
+    headers: {
+      'Authorization': 'Bearer ' + env.PAYSTACK_SECRET_KEY,
+      'Content-Type': 'application/json',
+    },
+    body: options.body ? JSON.stringify(options.body) : undefined,
+  });
+  let data = null;
+  try { data = await res.json(); } catch {}
+  if (!res.ok || !data || !data.status) {
+    throw new Error('Paystack error: ' + ((data && data.message) || ('HTTP ' + res.status)));
+  }
+  return data.data;
+}
+
+async function sha256Hex(text) {
+  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+  return [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, '0')).join('');
+}
+
+// Server-side Purchase event. Optional: runs only if META_CAPI_TOKEN is set.
+// Uses the same event_id as the browser pixel, so Meta counts the sale once.
+async function send_capi_purchase(env, reference) {
+  const pixelId = await public_pixel_id(env);
+  if (!env.META_CAPI_TOKEN || !pixelId) return;
+
+  // Claim the row first so the webhook and the return page cannot both send.
+  const claim = await env.DB.prepare(
+    `UPDATE purchases SET capi_sent_at = datetime('now') WHERE reference = ? AND status = 'paid' AND capi_sent_at IS NULL`
+  ).bind(reference).run();
+  if (!claim.meta.changes) return;
+
+  try {
+    const p = await purchase_find(env, reference);
+    const user = { em: [await sha256Hex(p.email.trim().toLowerCase())] };
+    let phone = String(p.phone || '').replace(/\D/g, '');
+    if (/^0\d{10}$/.test(phone)) phone = '234' + phone.slice(1);
+    if (phone) user.ph = [await sha256Hex(phone)];
+    if (p.fbp) user.fbp = p.fbp;
+    if (p.fbc) user.fbc = p.fbc;
+    if (p.ip_address) user.client_ip_address = p.ip_address;
+    if (p.user_agent) user.client_user_agent = p.user_agent;
+
+    const payload = {
+      data: [{
+        event_name: 'Purchase',
+        event_time: Math.floor(new Date(p.paid_at.replace(' ', 'T') + 'Z').getTime() / 1000),
+        event_id: p.reference,
+        action_source: 'website',
+        event_source_url: (p.origin || '') + '/payment/callback',
+        user_data: user,
+        custom_data: { value: p.amount_kobo / 100, currency: 'NGN' },
+      }],
+    };
+    if (env.META_TEST_EVENT_CODE) payload.test_event_code = env.META_TEST_EVENT_CODE;
+
+    const res = await fetch(
+      `https://graph.facebook.com/${META_GRAPH_VERSION}/${pixelId}/events?access_token=${encodeURIComponent(env.META_CAPI_TOKEN)}`,
+      { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) }
+    );
+    if (!res.ok) throw new Error('Meta CAPI HTTP ' + res.status + ' ' + (await res.text()).slice(0, 300));
+  } catch (err) {
+    console.error(err && err.message || err);
+    // Release the claim so the every-minute cron retries it.
+    await env.DB.prepare('UPDATE purchases SET capi_sent_at = NULL WHERE reference = ?').bind(reference).run();
+  }
+}
+
+async function retry_capi_purchases(env) {
+  if (!env.META_CAPI_TOKEN) return;
+  await ensure_purchases_table(env);
+  const res = await env.DB.prepare(
+    `SELECT reference FROM purchases WHERE status = 'paid' AND capi_sent_at IS NULL AND paid_at > datetime('now', '-6 days') LIMIT 10`
+  ).all();
+  for (const row of res.results || []) await send_capi_purchase(env, row.reference);
+}
+
+// The only place a purchase becomes "paid": Paystack itself must confirm it.
+async function confirm_purchase(env, reference) {
+  let purchase = await purchase_find(env, reference);
+  if (!purchase) return null;
+  if (purchase.status !== 'paid') {
+    const tx = await paystack_request(env, '/transaction/verify/' + encodeURIComponent(reference));
+    const valid = tx && tx.status === 'success' && tx.reference === reference &&
+      tx.currency === 'NGN' && Number(tx.amount) >= purchase.amount_kobo;
+    if (!valid) return purchase;
+    const update = await env.DB.prepare(
+      `UPDATE purchases SET status = 'paid', paid_at = datetime('now') WHERE reference = ? AND status != 'paid'`
+    ).bind(reference).run();
+    if (update.meta.changes) await event_log(env, 'purchase', purchase.quiz_id, purchase.attempt_id);
+    purchase = await purchase_find(env, reference);
+  }
+  await send_capi_purchase(env, reference);
+  return purchase;
+}
+
+// Offer page wording for each quiz pattern. Edit the text between the quotes.
+const OFFER_COPY = {
+  past_hurt: {
+    opening: "I understand you've been betrayed before, and you're seeing something that looks like the pattern is repeating itself.",
+    wont: "I won't tell you to just trust.",
+    worries: ["Because what if he's actually drifting away?", "What if he's actually losing interest?", "What if he's actually cheating on you?"],
+    twist: "What if he's innocent?",
+    cost: "You might be sending an innocent man away with your anxiety\u2026",
+  },
+  fear_filling_gaps: {
+    opening: "I understand how it feels when he goes quiet or something doesn't add up, and your mind starts filling in the blanks before you know the facts.",
+    wont: "I won't tell you to just stop overthinking.",
+    worries: ["Because what if that silence actually means something?", "What if he's actually pulling away?", "What if there's actually someone else?"],
+    twist: "What if there's a simple explanation?",
+    cost: "You might be punishing him for a story your fear wrote\u2026",
+  },
+  reassurance_loop: {
+    opening: "I understand how it feels to need to hear that you two are okay, feel better for a moment, and then need to hear it again.",
+    wont: "I won't tell you to just stop asking.",
+    worries: ["Because what if his answers have actually changed?", "What if he's actually getting tired of you?", "What if he actually doesn't feel the same anymore?"],
+    twist: "What if he still means every word?",
+    cost: "The constant need to be sure might be wearing out the very love you're trying to protect\u2026",
+  },
+  current_concerns: {
+    opening: "I understand you keep noticing things in your relationship that don't sit right with you, and they're hard to ignore.",
+    wont: "I won't tell you it's all in your head.",
+    worries: ["Because what if what you're noticing is real?", "What if he's actually drifting away?", "What if he's actually hiding something?"],
+    twist: "But what if there's more to it than what you can see?",
+    cost: "Accusing him too early could push him into defence, and staying silent could leave you stuck without answers\u2026",
+    choice: "You don't have to choose between ignoring what you've noticed and accusing him before you're clear.",
+  },
+  mixed: {
+    opening: "your answers show more than one thing happening at once, and I understand how confusing it is when you can't tell which feeling to believe.",
+    wont: "I won't tell you to just trust.",
+    worries: ["Because what if your feeling is actually right?", "What if he's actually drifting away?", "What if he's actually losing interest?"],
+    twist: "What if he's innocent?",
+    cost: "When different worries feed each other, it gets harder to see him clearly\u2026",
+  },
+  general: {
+    opening: "I understand something in your relationship made you stop and look for answers.",
+    wont: "I won't tell you to just trust.",
+    worries: ["Because what if something has actually changed?", "What if he's actually drifting away?", "What if he's actually losing interest?"],
+    twist: "What if he's innocent?",
+    cost: "Acting before you're clear could hurt something worth keeping\u2026",
+  },
+};
+
+// result_category is one pattern, or several joined with "+" when they tie.
+// Any tie that includes current_concerns uses that version, so a real concern is never brushed off.
+function offer_copy_for(resultCategory) {
+  const keys = String(resultCategory || '').split('+').filter(k => RELATIONSHIP_CATEGORIES.includes(k));
+  if (keys.includes('current_concerns')) return OFFER_COPY.current_concerns;
+  if (keys.length > 1) return OFFER_COPY.mixed;
+  return keys.length ? OFFER_COPY[keys[0]] : OFFER_COPY.general;
+}
+
+function viewOffer({ attempt, lead, offer, pixelId, csrf }) {
+  const name = String((lead && lead.first_name) || '').trim() || 'love';
+  const displayName = name.charAt(0).toUpperCase() + name.slice(1);
+  const price = formatNaira(offer.price);
+  const copy = offer_copy_for(attempt.result_category);
+
+  const body = `
+<style>
+.offer{font-family:Georgia,'Times New Roman',serif;background:#fff;color:#000;font-size:1.125rem;line-height:1.75}
+.offer p{margin:0 0 1.15rem}
+.offer .big{font-size:1.5rem;line-height:1.4;font-weight:700;color:#000}
+.offer .worry{background:#dbeefd;border-radius:14px;padding:.75rem 1.1rem;font-style:italic}
+.offer .worry p{margin:.35rem 0}
+.offer .buy{display:block;width:100%;background:#add8f7;color:#000;font-weight:700;border-radius:14px;padding:1rem;font-size:1.15rem;text-align:center}
+.offer a.buy{text-decoration:none}
+.offer .buy:disabled{opacity:.6}
+</style>
+<main class="offer min-h-screen px-5 py-10">
+  <div class="max-w-xl mx-auto">
+    <p class="big">Hi ${e(displayName)}, ${e(copy.opening)}</p>
+    <p>Let me tell you what I won't tell you to do.</p>
+    <p class="big">${e(copy.wont)}</p>
+    <div class="worry mb-5">
+      ${copy.worries.map(w => `<p>${e(w)}</p>`).join('')}
+    </div>
+    <p>But then&hellip;</p>
+    <p class="big">${e(copy.twist)}</p>
+    <p>${e(copy.cost)}</p>
+    <p>Love, you're not alone, and several girls who have passed through this have one thing in common.</p>
+    <p><strong>They love deeply and are willing to protect what they actually love.</strong></p>
+    <p class="big">But you're not going about gaining clarity the right way&hellip;</p>
+    <a href="#get-it" class="buy mt-6">Show me a better way</a>
+
+    <section id="get-it" class="mt-12 rounded-2xl p-6" style="background:#eaf6fe">
+      <p class="big">${e(offer.productName)}</p>
+      <p>A self-help book for the moments when fear takes over your relationship. Inside is <strong>The Trust Engine</strong> framework and a <strong>30-day practice plan</strong>.</p>
+      <p>${e(copy.choice || "You don't have to choose between blindly trusting him and pushing him away.")}</p>
+      <p class="text-center" style="margin-bottom:.75rem"><span style="font-size:2.25rem;font-weight:700;color:#000">${e(price)}</span></p>
+      <form id="checkout-form" novalidate>
+        <label for="buyer-email" class="block text-base font-bold mb-1">Your email (for your payment receipt)</label>
+        <input id="buyer-email" type="email" required autocomplete="email" inputmode="email" value="${e((lead && lead.email) || '')}" class="w-full rounded-xl border border-slate-300 bg-white p-3 mb-3 text-base">
+        <button id="buy-button" type="submit" class="buy">Yes, I want clarity &middot; ${e(price)}</button>
+        <p id="checkout-error" role="alert" class="text-base text-red-700 mt-3" style="display:none"></p>
+      </form>
+      <p class="text-sm text-center text-slate-700 mt-3" style="margin-bottom:0">Secure payment with Paystack</p>
+    </section>
+
+    <p class="text-sm text-center text-slate-700 mt-8">Neither this quiz nor this book can tell you whether a partner is cheating, and neither is a clinical diagnosis. If you are in distress or feel unsafe, please reach out to a qualified professional or someone you trust.</p>
+  </div>
+</main>
+<script>
+(function(){
+  var ATTEMPT_ID = ${JSON.stringify(attempt.attempt_id)};
+  var VALUE = ${JSON.stringify(offer.price)};
+  trackOnce('lead_done_' + ATTEMPT_ID, 'CompleteRegistration', {}, 'quiz-' + ATTEMPT_ID);
+  track('ViewContent', {content_type:'product', value:VALUE, currency:'NGN'});
+  var form = document.getElementById('checkout-form');
+  var button = document.getElementById('buy-button');
+  var errorBox = document.getElementById('checkout-error');
+  var label = button.textContent;
+  function reset(){ button.disabled = false; button.textContent = label; }
+  window.addEventListener('pageshow', reset);
+  form.addEventListener('submit', async function(ev){
+    ev.preventDefault();
+    var email = document.getElementById('buyer-email').value.trim();
+    errorBox.style.display = 'none';
+    if (!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email)) {
+      errorBox.textContent = 'Please enter a valid email address.';
+      errorBox.style.display = 'block';
+      return;
+    }
+    button.disabled = true;
+    button.textContent = 'Opening secure payment...';
+    try {
+      var data = await apiFetch('/api/checkout', {method:'POST', body:{attempt_id:ATTEMPT_ID, email:email}});
+      track('InitiateCheckout', {value:data.value, currency:'NGN'}, data.reference);
+      setTimeout(function(){ window.location.href = data.authorization_url; }, 350);
+    } catch (err) {
+      errorBox.textContent = err.message;
+      errorBox.style.display = 'block';
+      reset();
+    }
+  });
+})();
+</script>`;
+
+  return pageLayout({ title: 'Your next step', description: '', pixelId, csrf, body });
+}
+
+function viewPaymentStatus({ purchase, offer, whatsappNumber, pixelId, csrf }) {
+  const paid = purchase.status === 'paid';
+  let action = '';
+  if (paid && offer.deliveryUrl) {
+    action = `<a href="${e(offer.deliveryUrl)}" rel="noopener noreferrer" class="mt-6 block rounded-xl text-black font-bold py-4" style="background:#add8f7">Get your book</a>
+      <p class="mt-3 text-sm text-slate-700">Save this page so you can come back to your download.</p>`;
+  } else if (paid && whatsappNumber) {
+    const msg = 'Hi, I have paid for ' + purchase.product_name + '. My payment reference is ' + purchase.reference;
+    action = `<a href="https://api.whatsapp.com/send?phone=${encodeURIComponent(whatsappNumber)}&text=${encodeURIComponent(msg)}" class="mt-6 block rounded-xl text-black font-bold py-4" style="background:#add8f7">Get your book on WhatsApp</a>`;
+  } else if (paid) {
+    action = `<p class="mt-4">Keep your payment reference below and send it to the seller to receive your book.</p>`;
+  } else {
+    action = `<a href="" onclick="location.reload();return false" class="mt-6 block rounded-xl text-black font-bold py-4" style="background:#add8f7">Check my payment again</a>
+      <a href="/offer/${e(purchase.attempt_id)}" class="mt-4 block underline text-slate-600">I did not pay. Take me back</a>`;
+  }
+
+  const body = `
+<main class="min-h-screen flex items-center justify-center px-5 py-12 bg-white text-black">
+  <div class="max-w-md w-full bg-white rounded-2xl border p-7 text-center">
+    <h1 class="text-2xl font-black">${paid ? 'Payment confirmed. Thank you!' : 'We have not confirmed your payment yet'}</h1>
+    <p class="mt-3 text-slate-600">${paid ? e(purchase.product_name) + ' is yours.' : 'If you have been debited, wait a minute and check again. Please do not pay twice.'}</p>
+    ${action}
+    <p class="mt-6 text-xs text-slate-400 break-all">Reference: ${e(purchase.reference)}</p>
+  </div>
+</main>
+${paid ? `<script>trackOnce(${JSON.stringify('purchase_' + purchase.reference)}, 'Purchase', ${JSON.stringify({ value: purchase.amount_kobo / 100, currency: 'NGN' })}, ${JSON.stringify(purchase.reference)});</script>` : ''}`;
+
+  return pageLayout({ title: paid ? 'Payment confirmed' : 'Payment status', pixelId, csrf, body });
+}
+
+async function handleOffer(request, env, ctx, params) {
+  const attempt = await attempt_find_by_attempt_id(env, params.attemptId);
+  if (!attempt) return htmlResponse(view404(env, ctx.session.csrf, null), 404);
+  if (attempt.completion_status !== 'completed') {
+    const quiz = await quiz_find(env, attempt.quiz_id);
+    return quiz ? redirectResponse('/q/' + quiz.slug) : htmlResponse(view404(env, ctx.session.csrf, null), 404);
+  }
+  const lead = await lead_find(env, attempt.lead_id);
+  await event_log(env, 'offer_view', attempt.quiz_id, attempt.attempt_id);
+  return htmlResponse(viewOffer({
+    attempt, lead,
+    offer: await offer_settings(env),
+    pixelId: await public_pixel_id(env),
+    csrf: ctx.session.csrf,
+  }));
+}
+
+async function handleCheckout(request, env, ctx) {
+  let body; try { body = await request.json(); } catch { body = {}; }
+  const attempt = await attempt_find_by_attempt_id(env, String(body.attempt_id || ''));
+  if (!attempt || attempt.completion_status !== 'completed') return jsonResponse({ message: 'Please complete the quiz first.' }, 404);
+  const email = String(body.email || '').trim().toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 255) {
+    return jsonResponse({ message: 'Please enter a valid email address.' }, 422);
+  }
+  const unavailable = { message: 'Payment could not be started. Please try again in a moment.' };
+  if (!env.PAYSTACK_SECRET_KEY) {
+    console.error('PAYSTACK_SECRET_KEY is not set');
+    return jsonResponse(unavailable, 503);
+  }
+
+  await ensure_purchases_table(env);
+  const recent = await env.DB.prepare(
+    `SELECT COUNT(*) AS c FROM purchases WHERE attempt_id = ? AND created_at > datetime('now', '-10 minutes')`
+  ).bind(attempt.attempt_id).first();
+  if (recent && recent.c >= 10) return jsonResponse({ message: 'Too many attempts. Please wait a few minutes.' }, 429);
+
+  const offer = await offer_settings(env);
+  const amountKobo = offer.price * 100; // The price always comes from the server.
+  const lead = await lead_find(env, attempt.lead_id);
+  const reference = 'RA-' + randomHex(16);
+  const origin = String(env.APP_URL || new URL(request.url).origin).replace(/\/+$/, '');
+  const cookies = parseCookies(request.headers.get('Cookie') || '');
+
+  await env.DB.prepare(
+    `INSERT INTO purchases (reference, attempt_id, quiz_id, email, phone, amount_kobo, product_name, origin, fbp, fbc, ip_address, user_agent)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  ).bind(
+    reference, attempt.attempt_id, attempt.quiz_id, email, (lead && lead.phone) || null, amountKobo,
+    offer.productName, origin, cookies._fbp || null, cookies._fbc || null,
+    client_ip(request) || null, (request.headers.get('User-Agent') || '').slice(0, 500)
+  ).run();
+
+  let tx;
+  try {
+    tx = await paystack_request(env, '/transaction/initialize', {
+      method: 'POST',
+      body: {
+        email, amount: amountKobo, currency: 'NGN', reference,
+        callback_url: origin + '/payment/callback',
+        metadata: { attempt_id: attempt.attempt_id },
+      },
+    });
+  } catch (err) {
+    console.error(err && err.message || err);
+    return jsonResponse(unavailable, 502);
+  }
+  await event_log(env, 'checkout_start', attempt.quiz_id, attempt.attempt_id);
+  return jsonResponse({ authorization_url: tx.authorization_url, reference, value: offer.price });
+}
+
+async function handlePaymentCallback(request, env, ctx) {
+  const url = new URL(request.url);
+  const reference = String(url.searchParams.get('reference') || url.searchParams.get('trxref') || '');
+  await ensure_purchases_table(env);
+  let purchase = reference ? await purchase_find(env, reference) : null;
+  if (!purchase) return htmlResponse(view404(env, ctx.session.csrf, null), 404);
+  try { purchase = await confirm_purchase(env, reference); }
+  catch (err) { console.error(err && err.message || err); }
+  const response = htmlResponse(viewPaymentStatus({
+    purchase,
+    offer: await offer_settings(env),
+    whatsappNumber: await setting_get(env, 'whatsapp_number', ''),
+    pixelId: await public_pixel_id(env),
+    csrf: ctx.session.csrf,
+  }));
+  response.headers.set('Cache-Control', 'no-store');
+  return response;
+}
+
+// Called by Paystack's servers: no session or CSRF; authenticated by signature.
+async function handlePaystackWebhook(request, env) {
+  if (!env.PAYSTACK_SECRET_KEY) return textResponse('Not configured', 'text/plain', 503);
+  const raw = await request.text();
+  const key = await crypto.subtle.importKey(
+    'raw', new TextEncoder().encode(env.PAYSTACK_SECRET_KEY), { name: 'HMAC', hash: 'SHA-512' }, false, ['sign']
+  );
+  const mac = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(raw));
+  const expected = [...new Uint8Array(mac)].map(b => b.toString(16).padStart(2, '0')).join('');
+  if (!constantTimeEqual(expected, String(request.headers.get('x-paystack-signature') || ''))) {
+    return textResponse('Invalid signature', 'text/plain', 401);
+  }
+  let event;
+  try { event = JSON.parse(raw); } catch { return textResponse('Bad JSON', 'text/plain', 400); }
+  if (event.event === 'charge.success' && event.data && event.data.reference) {
+    await ensure_purchases_table(env);
+    // If verification throws, the 500 response makes Paystack send the event again.
+    await confirm_purchase(env, String(event.data.reference));
+  }
+  return textResponse('OK');
 }
 
 // ---------------------------------------------------------------------------
@@ -2256,6 +2704,29 @@ function viewAdminSettings(csrf, currentUser) {
         <label class="block text-sm font-medium text-slate-700">Google Analytics ID</label>
         <input x-model="settings.google_analytics_id" placeholder="G-XXXXXXXXXX" class="mt-1 w-full rounded-lg border border-slate-300 p-2.5 text-sm">
       </div>
+      <div class="sm:col-span-2 border-t pt-4">
+        <h4 class="font-semibold text-slate-900">Offer &amp; payment</h4>
+      </div>
+      <div>
+        <label class="block text-sm font-medium text-slate-700">Price (₦, whole naira)</label>
+        <input x-model="settings.offer_price_naira" inputmode="numeric" placeholder="2000" class="mt-1 w-full rounded-lg border border-slate-300 p-2.5 text-sm">
+      </div>
+      <div>
+        <label class="block text-sm font-medium text-slate-700">Product name</label>
+        <input x-model="settings.offer_product_name" placeholder="Rest &amp; Assured" class="mt-1 w-full rounded-lg border border-slate-300 p-2.5 text-sm">
+      </div>
+      <div class="sm:col-span-2">
+        <label class="block text-sm font-medium text-slate-700">Book download link (shown only after payment is confirmed)</label>
+        <input x-model="settings.offer_delivery_url" placeholder="https://..." class="mt-1 w-full rounded-lg border border-slate-300 p-2.5 text-sm">
+        <p class="mt-1 text-xs text-slate-400">If empty, buyers get a WhatsApp button with their payment reference.</p>
+      </div>
+      <div>
+        <label class="block text-sm font-medium text-slate-700">After the quiz, show</label>
+        <select x-model="settings.offer_enabled" class="mt-1 w-full rounded-lg border border-slate-300 p-2.5 text-sm">
+          <option value="1">Offer page (sell the book)</option>
+          <option value="0">Old result page (WhatsApp)</option>
+        </select>
+      </div>
       <div class="flex items-end">
         <button @click="saveSettings()" class="rounded-lg bg-indigo-600 text-white px-4 py-2.5 text-sm font-semibold hover:bg-indigo-700">Save settings</button>
       </div>
@@ -2301,7 +2772,7 @@ function viewAdminSettings(csrf, currentUser) {
 <script>
 function settingsPage(){
   return {
-    settings: { whatsapp_number:'', whatsapp_default_message:'', meta_pixel_id:'', google_analytics_id:'' },
+    settings: { whatsapp_number:'', whatsapp_default_message:'', meta_pixel_id:'', google_analytics_id:'', offer_enabled:'1', offer_price_naira:'', offer_product_name:'', offer_delivery_url:'' },
     settingsError: '',
     webhooks: [],
     newWebhook: { url:'', events:[] },
@@ -2355,7 +2826,7 @@ async function handleHome(request, env, ctx) {
 async function handleQuizLanding(request, env, ctx, params) {
   const quiz = await quiz_find_published_by_slug(env, params.slug);
   if (!quiz) return htmlResponse(view404(env, ctx.session.csrf, await current_user(request, env, ctx.session)), 404);
-  return htmlResponse(viewQuizLanding(quiz, ctx.session.csrf));
+  return htmlResponse(viewQuizLanding(quiz, ctx.session.csrf, await public_pixel_id(env)));
 }
 
 async function handleQuizResult(request, env, ctx, params) {
@@ -2431,7 +2902,7 @@ async function handleQuizResult(request, env, ctx, params) {
 
   const whatsappNumber = await setting_get(env, 'whatsapp_number', '');
   const resultUrl = (env.APP_URL || '') + '/result/' + attempt.attempt_id;
-  return htmlResponse(viewQuizResult({ attempt, lead, quiz, resolved, whatsappNumber, resultUrl, csrf: ctx.session.csrf }));
+  return htmlResponse(viewQuizResult({ attempt, lead, quiz, resolved, whatsappNumber, resultUrl, csrf: ctx.session.csrf, pixelId: await public_pixel_id(env) }));
 }
 
 async function handleLead(request, env, ctx, params) {
@@ -2504,8 +2975,9 @@ async function handleAutosave(request, env, ctx, params) {
 async function handleSubmit(request, env, ctx, params) {
   const attempt = await attempt_find_by_attempt_id(env, params.attemptId);
   if (!attempt) return jsonResponse({ message: 'Not found.' }, 404);
+  const nextPath = (await offer_settings(env)).enabled ? '/offer/' : '/result/';
   if (attempt.completion_status === 'completed') {
-    return jsonResponse({ result_url: (env.APP_URL || '') + '/result/' + attempt.attempt_id });
+    return jsonResponse({ result_url: (env.APP_URL || '') + nextPath + attempt.attempt_id });
   }
 
   // Recalculate authoritative category scores from the saved answers on the server.
@@ -2534,7 +3006,7 @@ async function handleSubmit(request, env, ctx, params) {
     lead: lead ? { first_name: lead.first_name, email: lead.email, phone: lead.phone } : null,
     quiz: quiz ? { title: quiz.title, slug: quiz.slug } : null,
   });
-  return jsonResponse({ result_url: (env.APP_URL || '') + '/result/' + attempt.attempt_id });
+  return jsonResponse({ result_url: (env.APP_URL || '') + nextPath + attempt.attempt_id });
 }
 
 async function handleWhatsappClick(request, env, ctx) {
@@ -2841,6 +3313,10 @@ async function handleAdminSettingsData(request, env, ctx) {
       whatsapp_default_message: await setting_get(env, 'whatsapp_default_message', ''),
       meta_pixel_id: await setting_get(env, 'meta_pixel_id', ''),
       google_analytics_id: await setting_get(env, 'google_analytics_id', ''),
+      offer_enabled: await setting_get(env, 'offer_enabled', '1'),
+      offer_price_naira: await setting_get(env, 'offer_price_naira', String(OFFER_DEFAULT_PRICE_NAIRA)),
+      offer_product_name: await setting_get(env, 'offer_product_name', OFFER_DEFAULT_PRODUCT),
+      offer_delivery_url: await setting_get(env, 'offer_delivery_url', ''),
     },
     webhooks: await webhook_all(env),
   });
@@ -2858,6 +3334,20 @@ async function handleAdminSettingsSave(request, env, ctx) {
   if (msg.length > 500) return jsonResponse({ message: 'Default message is too long.' }, 422);
   const ga = String(body.google_analytics_id || '').trim();
   if (ga.length > 50) return jsonResponse({ message: 'Google Analytics ID is too long.' }, 422);
+  const price = String(body.offer_price_naira ?? '').trim();
+  if (price && (!/^[0-9]{3,7}$/.test(price) || Number(price) < 100)) {
+    return jsonResponse({ message: 'Price must be a whole number of naira, at least 100, with no commas or ₦ sign.' }, 422);
+  }
+  const productName = String(body.offer_product_name || '').trim();
+  if (productName.length > 120) return jsonResponse({ message: 'Product name is too long.' }, 422);
+  const deliveryUrl = String(body.offer_delivery_url || '').trim();
+  if (deliveryUrl && (!/^https:\/\/\S+$/i.test(deliveryUrl) || deliveryUrl.length > 1000)) {
+    return jsonResponse({ message: 'Download link must start with https://' }, 422);
+  }
+  await setting_set(env, 'offer_price_naira', price || null);
+  await setting_set(env, 'offer_product_name', productName || null);
+  await setting_set(env, 'offer_delivery_url', deliveryUrl || null);
+  await setting_set(env, 'offer_enabled', String(body.offer_enabled) === '0' ? '0' : '1');
   await setting_set(env, 'whatsapp_number', wa || null);
   await setting_set(env, 'meta_pixel_id', pixel || null);
   await setting_set(env, 'whatsapp_default_message', msg || null);
@@ -3055,6 +3545,9 @@ const ROUTES = [
   ['GET',  '/',                                              handleHome],
   ['GET',  '/q/{slug}',                                      handleQuizLanding],
   ['GET',  '/result/{attemptId}',                            handleQuizResult],
+  ['GET',  '/offer/{attemptId}',                             handleOffer],
+  ['POST', '/api/checkout',                                  handleCheckout],
+  ['GET',  '/payment/callback',                              handlePaymentCallback],
 
   ['GET',  '/api/quiz/{slug}/questions',                     handleQuestions],
   ['POST', '/api/quiz/{slug}/lead',                          handleLead],
@@ -3103,6 +3596,10 @@ export default {
       const url = new URL(request.url);
       const pathname = url.pathname.replace(/\/+$/, '') || '/';
 
+      if (request.method === 'POST' && pathname === '/api/paystack/webhook') {
+        return await handlePaystackWebhook(request, env);
+      }
+
       const { session, needsRefresh } = await readSession(request, env);
       const ctx = { session: session || freshSession(), needsRefresh: !!needsRefresh };
 
@@ -3131,6 +3628,8 @@ export default {
   },
 
   async scheduled(event, env) {
+    try { await retry_capi_purchases(env); }
+    catch (e) { console.error('CAPI retry error', e && e.stack || e); }
     try {
       const res = await env.DB.prepare(
         `SELECT * FROM webhook_jobs WHERE status = 'pending' ORDER BY id ASC LIMIT 20`
