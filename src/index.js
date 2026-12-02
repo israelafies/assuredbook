@@ -347,6 +347,9 @@ function freshSession() {
 // Category-result defaults + resolution
 // ---------------------------------------------------------------------------
 const RELATIONSHIP_CATEGORIES = ['fear_filling_gaps', 'reassurance_loop', 'past_hurt', 'current_concerns'];
+// If two or more patterns score the same, the one listed first is shown.
+// current_concerns comes first so a real concern is never brushed aside.
+const TIE_PRIORITY = ['current_concerns', 'past_hurt', 'fear_filling_gaps', 'reassurance_loop'];
 
 function defaultResultContent() {
   return {
@@ -414,7 +417,11 @@ function resolveCategoryContent(resultContent, categoryScores) {
     return { kind: 'fallback', content: resultContent.fallback, categories: [] };
   }
   const maxScore = Math.max(...entries.map(([, v]) => v));
-  const winners = entries.filter(([, v]) => v === maxScore).map(([k]) => k).sort();
+  let winners = entries.filter(([, v]) => v === maxScore).map(([k]) => k).sort();
+  // A tie never produces a mixed result: the first pattern in TIE_PRIORITY wins.
+  if (winners.length > 1) {
+    winners = [TIE_PRIORITY.find(k => winners.includes(k)) || winners[0]];
+  }
 
   if (winners.length === 1) {
     const key = winners[0];
@@ -1762,14 +1769,14 @@ function viewOffer({ attempt, lead, offer, template, preview, pixelId, csrf }) {
 
   const body = `
 <style>
-.offer{font-family:Georgia,'Times New Roman',serif;background:#fbf7f2;color:#2b2127;font-size:1.125rem;line-height:1.75;overflow-wrap:break-word}
+.offer{font-family:Georgia,'Times New Roman',serif;background:#fff;color:#000;font-size:1.125rem;line-height:1.75;overflow-wrap:break-word}
 .offer p{margin:0 0 1.15rem}
-.offer .big p{font-size:var(--fs,1.5rem);line-height:1.4;font-weight:700;color:#5b1f3a}
-.offer .box{border-left:3px solid #c9879f;padding-left:1rem;font-style:italic;margin:0 0 1.25rem}
+.offer .big p{font-size:var(--fs,1.5rem);line-height:1.4;font-weight:700;color:#000}
+.offer .box{background:#dbeefd;border-radius:14px;padding:.9rem 1.1rem;font-style:italic;margin:0 0 1.25rem}
 .offer .box p{margin:.35rem 0}
-.offer .card{background:#fff;border:1px solid #ffe4e6;border-radius:16px;padding:1.5rem;margin:2rem 0;box-shadow:0 1px 2px rgba(0,0,0,.06)}
+.offer .card{background:#eaf6fe;border-radius:16px;padding:1.5rem;margin:2rem 0}
 .offer .media{display:block;width:100%;max-width:100%;border-radius:12px;margin:0 0 1.25rem}
-.offer .buy{display:block;width:100%;background:#5b1f3a;color:#fff;font-weight:700;border:0;border-radius:14px;padding:1rem;font-size:1.15rem;text-align:center;text-decoration:none}
+.offer .buy{display:block;width:100%;background:#add8f7;color:#000;font-weight:700;border:0;border-radius:14px;padding:1rem;font-size:1.15rem;text-align:center;text-decoration:none}
 .offer .buy:disabled{opacity:.6}
 </style>
 <main class="offer min-h-screen px-5 py-10">
@@ -1823,20 +1830,20 @@ function viewPaymentStatus({ purchase, offer, whatsappNumber, pixelId, csrf }) {
   const paid = purchase.status === 'paid';
   let action = '';
   if (paid && offer.deliveryUrl) {
-    action = `<a href="${e(offer.deliveryUrl)}" rel="noopener noreferrer" class="mt-6 block rounded-xl bg-emerald-700 text-white font-bold py-4">Get your book</a>
+    action = `<a href="${e(offer.deliveryUrl)}" rel="noopener noreferrer" class="mt-6 block rounded-xl text-black font-bold py-4" style="background:#add8f7">Get your book</a>
       <p class="mt-3 text-sm text-slate-700">Save this page so you can come back to your download.</p>`;
   } else if (paid && whatsappNumber) {
     const msg = 'Hi, I have paid for ' + purchase.product_name + '. My payment reference is ' + purchase.reference;
-    action = `<a href="https://api.whatsapp.com/send?phone=${encodeURIComponent(whatsappNumber)}&text=${encodeURIComponent(msg)}" class="mt-6 block rounded-xl bg-emerald-700 text-white font-bold py-4">Get your book on WhatsApp</a>`;
+    action = `<a href="https://api.whatsapp.com/send?phone=${encodeURIComponent(whatsappNumber)}&text=${encodeURIComponent(msg)}" class="mt-6 block rounded-xl text-black font-bold py-4" style="background:#add8f7">Get your book on WhatsApp</a>`;
   } else if (paid) {
     action = `<p class="mt-4">Keep your payment reference below and send it to the seller to receive your book.</p>`;
   } else {
-    action = `<a href="" onclick="location.reload();return false" class="mt-6 block rounded-xl bg-slate-900 text-white font-bold py-4">Check my payment again</a>
+    action = `<a href="" onclick="location.reload();return false" class="mt-6 block rounded-xl text-black font-bold py-4" style="background:#add8f7">Check my payment again</a>
       <a href="/offer/${e(purchase.attempt_id)}" class="mt-4 block underline text-slate-600">I did not pay. Take me back</a>`;
   }
 
   const body = `
-<main class="min-h-screen flex items-center justify-center px-5 py-12 bg-slate-50">
+<main class="min-h-screen flex items-center justify-center px-5 py-12 bg-white text-black">
   <div class="max-w-md w-full bg-white rounded-2xl border p-7 text-center">
     <h1 class="text-2xl font-black">${paid ? 'Payment confirmed. Thank you!' : 'We have not confirmed your payment yet'}</h1>
     <p class="mt-3 text-slate-600">${paid ? e(purchase.product_name) + ' is yours.' : 'If you have been debited, wait a minute and check again. Please do not pay twice.'}</p>
@@ -2096,7 +2103,7 @@ function style_attr(tag, attrs, defaultAlign) {
 
 function checkout_block(vars, label, styleAttrs) {
   return `<div id="get-it">
-    <p class="text-center" style="margin-bottom:.75rem"><span style="font-size:2.25rem;font-weight:700;color:#5b1f3a">${e(vars.price)}</span></p>
+    <p class="text-center" style="margin-bottom:.75rem"><span style="font-size:2.25rem;font-weight:700;color:#000">${e(vars.price)}</span></p>
     <form id="checkout-form" novalidate>
       <label for="buyer-email" class="block text-base font-bold mb-1">Your email (for your payment receipt)</label>
       <input id="buyer-email" type="email" required autocomplete="email" inputmode="email" value="${e(vars.email)}" class="w-full rounded-xl border border-slate-300 bg-white p-3 mb-3 text-base">
@@ -2276,8 +2283,8 @@ function viewAdminOfferEditor(csrf, currentUser, pages) {
   <div class="bg-white rounded-2xl border p-4 text-sm space-y-2">
     <p class="font-semibold">Shortcodes</p>
     <p><code>[big]...[/big]</code> large heading text</p>
-    <p><code>[box]...[/box]</code> highlighted box with a line on the left</p>
-    <p><code>[card]...[/card]</code> white section with a soft border</p>
+    <p><code>[box]...[/box]</code> light blue box</p>
+    <p><code>[card]...[/card]</code> pale blue section</p>
     <p><code>[center]...[/center]</code> centred section</p>
     <p><code>[button]Words[/button]</code> button that jumps down to payment</p>
     <p><code>[checkout button="Words"]</code> price, email and pay button (once per page; added at the bottom if you remove it)</p>
