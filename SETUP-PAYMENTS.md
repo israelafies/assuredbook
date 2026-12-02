@@ -6,7 +6,11 @@ The new `purchases` table is created automatically on first use.
 ## 1. Upload
 Replace `src/index.js` with the new one and deploy as usual.
 
-## 2. Secrets (Cloudflare > Workers > assuredbook > Settings > Variables and Secrets, type "Secret")
+## 2. Paystack key (easiest): /admin/settings > Paystack secret key
+Paste your SECRET key (sk_test_... or sk_live_...). No public key is needed. It is stored encrypted and never shown again.
+The Cloudflare secret below still works as a fallback.
+
+## 2b. Secrets (Cloudflare > Workers > assuredbook > Settings > Variables and Secrets, type "Secret")
 Or: `npx wrangler secret put NAME`
 
 | Name | Needed | Value |
@@ -46,3 +50,7 @@ without a plan: that site would stop receiving its notifications.
 The pixel sends no quiz answers or result category, and automatic event collection is turned off.
 With META_CAPI_TOKEN set, a Purchase also sends Meta the buyer's hashed email and phone, IP address,
 browser details and Meta cookies. Say so in a privacy policy.
+
+## Editing the offer pages
+/admin/offer: pick a pattern, edit with shortcodes, upload pictures/audio (5 MB max), Save, Preview.
+Always keep a test purchase in mind after big edits.

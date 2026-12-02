@@ -1121,6 +1121,7 @@ function adminNav(currentUser, csrf) {
         <a href="/admin" class="px-3 py-2 rounded-lg text-sm font-medium hover:bg-white/10">Dashboard</a>
         <a href="/admin/quizzes" class="px-3 py-2 rounded-lg text-sm font-medium hover:bg-white/10">Quizzes</a>
         <a href="/admin/leads" class="px-3 py-2 rounded-lg text-sm font-medium hover:bg-white/10">Leads</a>
+        <a href="/admin/offer" class="px-3 py-2 rounded-lg text-sm font-medium hover:bg-white/10">Offer pages</a>
         <a href="/admin/settings" class="px-3 py-2 rounded-lg text-sm font-medium hover:bg-white/10">Settings</a>
       </div>
       <div class="hidden md:flex items-center gap-4">
@@ -1139,6 +1140,7 @@ function adminNav(currentUser, csrf) {
     <a href="/admin" class="block px-3 py-2 rounded-lg text-sm font-medium hover:bg-white/10">Dashboard</a>
     <a href="/admin/quizzes" class="block px-3 py-2 rounded-lg text-sm font-medium hover:bg-white/10">Quizzes</a>
     <a href="/admin/leads" class="block px-3 py-2 rounded-lg text-sm font-medium hover:bg-white/10">Leads</a>
+    <a href="/admin/offer" class="block px-3 py-2 rounded-lg text-sm font-medium hover:bg-white/10">Offer pages</a>
     <a href="/admin/settings" class="block px-3 py-2 rounded-lg text-sm font-medium hover:bg-white/10">Settings</a>
     <form method="POST" action="/admin/logout">
       <input type="hidden" name="_csrf" value="${e(csrf)}">
@@ -1608,7 +1610,7 @@ async function paystack_request(env, path, options = {}) {
   const res = await fetch('https://api.paystack.co' + path, {
     method: options.method || 'GET',
     headers: {
-      'Authorization': 'Bearer ' + env.PAYSTACK_SECRET_KEY,
+      'Authorization': 'Bearer ' + (await paystack_secret(env)),
       'Content-Type': 'application/json',
     },
     body: options.body ? JSON.stringify(options.body) : undefined,
@@ -1702,7 +1704,7 @@ async function confirm_purchase(env, reference) {
   return purchase;
 }
 
-// Offer page wording for each quiz pattern. Edit the text between the quotes.
+// Original wording for each pattern. Edit live pages at /admin/offer instead.
 const OFFER_COPY = {
   past_hurt: {
     opening: "I understand you've been betrayed before, and you're seeing something that looks like the pattern is repeating itself.",
@@ -1749,62 +1751,30 @@ const OFFER_COPY = {
   },
 };
 
-// result_category is one pattern, or several joined with "+" when they tie.
-// Any tie that includes current_concerns uses that version, so a real concern is never brushed off.
-function offer_copy_for(resultCategory) {
-  const keys = String(resultCategory || '').split('+').filter(k => RELATIONSHIP_CATEGORIES.includes(k));
-  if (keys.includes('current_concerns')) return OFFER_COPY.current_concerns;
-  if (keys.length > 1) return OFFER_COPY.mixed;
-  return keys.length ? OFFER_COPY[keys[0]] : OFFER_COPY.general;
-}
-
-function viewOffer({ attempt, lead, offer, pixelId, csrf }) {
+function viewOffer({ attempt, lead, offer, template, preview, pixelId, csrf }) {
   const name = String((lead && lead.first_name) || '').trim() || 'love';
-  const displayName = name.charAt(0).toUpperCase() + name.slice(1);
-  const price = formatNaira(offer.price);
-  const copy = offer_copy_for(attempt.result_category);
+  const content = render_offer_template(template, {
+    name: name.charAt(0).toUpperCase() + name.slice(1),
+    email: (lead && lead.email) || '',
+    price: formatNaira(offer.price),
+    product: offer.productName,
+  });
 
   const body = `
 <style>
-.offer{font-family:Georgia,'Times New Roman',serif;background:#fff;color:#000;font-size:1.125rem;line-height:1.75}
+.offer{font-family:Georgia,'Times New Roman',serif;background:#fff;color:#000;font-size:1.125rem;line-height:1.75;overflow-wrap:break-word}
 .offer p{margin:0 0 1.15rem}
-.offer .big{font-size:1.5rem;line-height:1.4;font-weight:700;color:#000}
-.offer .worry{background:#dbeefd;border-radius:14px;padding:.75rem 1.1rem;font-style:italic}
-.offer .worry p{margin:.35rem 0}
-.offer .buy{display:block;width:100%;background:#add8f7;color:#000;font-weight:700;border-radius:14px;padding:1rem;font-size:1.15rem;text-align:center}
-.offer a.buy{text-decoration:none}
+.offer .big p{font-size:1.5rem;line-height:1.4;font-weight:700}
+.offer .box{background:#dbeefd;border-radius:14px;padding:.9rem 1.1rem;font-style:italic;margin:0 0 1.25rem}
+.offer .box p{margin:.35rem 0}
+.offer .card{background:#eaf6fe;border-radius:16px;padding:1.5rem;margin:2rem 0}
+.offer .media{display:block;width:100%;max-width:100%;border-radius:12px;margin:0 0 1.25rem}
+.offer .buy{display:block;width:100%;background:#add8f7;color:#000;font-weight:700;border:0;border-radius:14px;padding:1rem;font-size:1.15rem;text-align:center;text-decoration:none}
 .offer .buy:disabled{opacity:.6}
 </style>
 <main class="offer min-h-screen px-5 py-10">
   <div class="max-w-xl mx-auto">
-    <p class="big">Hi ${e(displayName)}, ${e(copy.opening)}</p>
-    <p>Let me tell you what I won't tell you to do.</p>
-    <p class="big">${e(copy.wont)}</p>
-    <div class="worry mb-5">
-      ${copy.worries.map(w => `<p>${e(w)}</p>`).join('')}
-    </div>
-    <p>But then&hellip;</p>
-    <p class="big">${e(copy.twist)}</p>
-    <p>${e(copy.cost)}</p>
-    <p>Love, you're not alone, and several girls who have passed through this have one thing in common.</p>
-    <p><strong>They love deeply and are willing to protect what they actually love.</strong></p>
-    <p class="big">But you're not going about gaining clarity the right way&hellip;</p>
-    <a href="#get-it" class="buy mt-6">Show me a better way</a>
-
-    <section id="get-it" class="mt-12 rounded-2xl p-6" style="background:#eaf6fe">
-      <p class="big">${e(offer.productName)}</p>
-      <p>A self-help book for the moments when fear takes over your relationship. Inside is <strong>The Trust Engine</strong> framework and a <strong>30-day practice plan</strong>.</p>
-      <p>${e(copy.choice || "You don't have to choose between blindly trusting him and pushing him away.")}</p>
-      <p class="text-center" style="margin-bottom:.75rem"><span style="font-size:2.25rem;font-weight:700;color:#000">${e(price)}</span></p>
-      <form id="checkout-form" novalidate>
-        <label for="buyer-email" class="block text-base font-bold mb-1">Your email (for your payment receipt)</label>
-        <input id="buyer-email" type="email" required autocomplete="email" inputmode="email" value="${e((lead && lead.email) || '')}" class="w-full rounded-xl border border-slate-300 bg-white p-3 mb-3 text-base">
-        <button id="buy-button" type="submit" class="buy">Yes, I want clarity &middot; ${e(price)}</button>
-        <p id="checkout-error" role="alert" class="text-base text-red-700 mt-3" style="display:none"></p>
-      </form>
-      <p class="text-sm text-center text-slate-700 mt-3" style="margin-bottom:0">Secure payment with Paystack</p>
-    </section>
-
+    ${content}
     <p class="text-sm text-center text-slate-700 mt-8">Neither this quiz nor this book can tell you whether a partner is cheating, and neither is a clinical diagnosis. If you are in distress or feel unsafe, please reach out to a qualified professional or someone you trust.</p>
   </div>
 </main>
@@ -1812,6 +1782,7 @@ function viewOffer({ attempt, lead, offer, pixelId, csrf }) {
 (function(){
   var ATTEMPT_ID = ${JSON.stringify(attempt.attempt_id)};
   var VALUE = ${JSON.stringify(offer.price)};
+  var PREVIEW = ${preview ? 'true' : 'false'};
   trackOnce('lead_done_' + ATTEMPT_ID, 'CompleteRegistration', {}, 'quiz-' + ATTEMPT_ID);
   track('ViewContent', {content_type:'product', value:VALUE, currency:'NGN'});
   var form = document.getElementById('checkout-form');
@@ -1822,6 +1793,7 @@ function viewOffer({ attempt, lead, offer, pixelId, csrf }) {
   window.addEventListener('pageshow', reset);
   form.addEventListener('submit', async function(ev){
     ev.preventDefault();
+    if (PREVIEW) { showToast('Preview only. No payment is made.'); return; }
     var email = document.getElementById('buyer-email').value.trim();
     errorBox.style.display = 'none';
     if (!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email)) {
@@ -1889,6 +1861,7 @@ async function handleOffer(request, env, ctx, params) {
   return htmlResponse(viewOffer({
     attempt, lead,
     offer: await offer_settings(env),
+    template: await offer_template(env, offer_page_key(attempt.result_category)),
     pixelId: await public_pixel_id(env),
     csrf: ctx.session.csrf,
   }));
@@ -1903,8 +1876,8 @@ async function handleCheckout(request, env, ctx) {
     return jsonResponse({ message: 'Please enter a valid email address.' }, 422);
   }
   const unavailable = { message: 'Payment could not be started. Please try again in a moment.' };
-  if (!env.PAYSTACK_SECRET_KEY) {
-    console.error('PAYSTACK_SECRET_KEY is not set');
+  if (!(await paystack_secret(env))) {
+    console.error('No Paystack secret key is set');
     return jsonResponse(unavailable, 503);
   }
 
@@ -1969,10 +1942,11 @@ async function handlePaymentCallback(request, env, ctx) {
 
 // Called by Paystack's servers: no session or CSRF; authenticated by signature.
 async function handlePaystackWebhook(request, env) {
-  if (!env.PAYSTACK_SECRET_KEY) return textResponse('Not configured', 'text/plain', 503);
+  const secret = await paystack_secret(env);
+  if (!secret) return textResponse('Not configured', 'text/plain', 503);
   const raw = await request.text();
   const key = await crypto.subtle.importKey(
-    'raw', new TextEncoder().encode(env.PAYSTACK_SECRET_KEY), { name: 'HMAC', hash: 'SHA-512' }, false, ['sign']
+    'raw', new TextEncoder().encode(secret), { name: 'HMAC', hash: 'SHA-512' }, false, ['sign']
   );
   const mac = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(raw));
   const expected = [...new Uint8Array(mac)].map(b => b.toString(16).padStart(2, '0')).join('');
@@ -1987,6 +1961,411 @@ async function handlePaystackWebhook(request, env) {
     await confirm_purchase(env, String(event.data.reference));
   }
   return textResponse('OK');
+}
+
+// ---------------------------------------------------------------------------
+// Paystack key: can be saved from admin Settings (stored encrypted, never sent
+// back to the browser). A saved key is used before the Cloudflare secret.
+// ---------------------------------------------------------------------------
+async function key_box_crypto_key(env) {
+  const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode('paystack-key:' + env.APP_SECRET));
+  return crypto.subtle.importKey('raw', hash, { name: 'AES-GCM' }, false, ['encrypt', 'decrypt']);
+}
+function bytes_to_b64(bytes) { return btoa(String.fromCharCode(...bytes)); }
+function b64_to_bytes(text) { return Uint8Array.from(atob(text), c => c.charCodeAt(0)); }
+
+async function encrypt_secret(env, value) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const data = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, await key_box_crypto_key(env), new TextEncoder().encode(value));
+  return bytes_to_b64(iv) + '.' + bytes_to_b64(new Uint8Array(data));
+}
+async function saved_paystack_key(env) {
+  const stored = await setting_get(env, 'paystack_secret_enc', '');
+  if (!stored) return '';
+  try {
+    const [iv, data] = stored.split('.');
+    const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b64_to_bytes(iv) }, await key_box_crypto_key(env), b64_to_bytes(data));
+    return new TextDecoder().decode(plain);
+  } catch {
+    console.error('Saved Paystack key could not be read. Save it again in admin Settings.');
+    return '';
+  }
+}
+async function paystack_secret(env) {
+  return (await saved_paystack_key(env)) || env.PAYSTACK_SECRET_KEY || '';
+}
+async function paystack_key_status(env) {
+  const saved = await saved_paystack_key(env);
+  const key = saved || env.PAYSTACK_SECRET_KEY || '';
+  if (!key) return 'No key yet. Payments will not work until you add one.';
+  const mode = key.startsWith('sk_live_') ? 'LIVE' : 'TEST';
+  return `Using a ${mode} key ending ${key.slice(-4)} (${saved ? 'saved here' : 'from Cloudflare secrets'}).`;
+}
+
+// ---------------------------------------------------------------------------
+// Offer page editor: one page per quiz pattern, built with shortcodes
+// ---------------------------------------------------------------------------
+const OFFER_PAGES = {
+  past_hurt: 'Past Hurt',
+  fear_filling_gaps: 'Fear Filling the Gaps',
+  reassurance_loop: 'Reassurance Loop',
+  current_concerns: 'Current Concerns',
+  mixed: 'Mixed result (tie)',
+  general: 'No clear pattern',
+};
+const OFFER_PAGE_MAX = 30000;
+
+function default_offer_template(key) {
+  const c = OFFER_COPY[key];
+  return `[big]Hi {name}, ${c.opening}[/big]
+
+Let me tell you what I won't tell you to do.
+
+[big]${c.wont}[/big]
+
+[box]
+${c.worries.join('\n\n')}
+[/box]
+
+But then…
+
+[big]${c.twist}[/big]
+
+${c.cost}
+
+Love, you're not alone, and several girls who have passed through this have one thing in common.
+
+**They love deeply and are willing to protect what they actually love.**
+
+[big]But you're not going about gaining clarity the right way…[/big]
+
+[button]Show me a better way[/button]
+
+[card]
+[big]{product}[/big]
+
+A self-help book for the moments when fear takes over your relationship. Inside is **The Trust Engine** framework and a **30-day practice plan**.
+
+${c.choice || "You don't have to choose between blindly trusting him and pushing him away."}
+
+[checkout button="Yes, I want clarity"]
+[/card]`;
+}
+
+function offer_page_key(resultCategory) {
+  const keys = String(resultCategory || '').split('+').filter(k => RELATIONSHIP_CATEGORIES.includes(k));
+  if (keys.includes('current_concerns')) return 'current_concerns';
+  if (keys.length > 1) return 'mixed';
+  return keys[0] || 'general';
+}
+
+async function offer_template(env, key) {
+  return (await setting_get(env, 'offer_page_' + key, '')) || default_offer_template(key);
+}
+
+function safe_media_url(url) {
+  const u = String(url || '').trim();
+  return /^https:\/\/[^\s"'<>]+$/i.test(u) || /^\/media\/[a-f0-9]{32}$/.test(u) ? u : '';
+}
+
+function shortcode_attrs(text) {
+  const attrs = {};
+  // Phone keyboards often type curly quotes, so accept them too.
+  const clean = String(text || '').replace(/[“”]/g, '"');
+  for (const m of clean.matchAll(/([a-z]+)\s*=\s*"([^"]*)"/gi)) attrs[m[1].toLowerCase()] = m[2];
+  return attrs;
+}
+
+function youtube_id(url) {
+  const m = String(url || '').match(/(?:youtu\.be\/|youtube\.com\/(?:watch\?v=|shorts\/|embed\/))([\w-]{11})/);
+  return m ? m[1] : '';
+}
+
+function checkout_block(vars, label) {
+  return `<div id="get-it">
+    <p class="text-center" style="margin-bottom:.75rem"><span style="font-size:2.25rem;font-weight:700">${e(vars.price)}</span></p>
+    <form id="checkout-form" novalidate>
+      <label for="buyer-email" class="block text-base font-bold mb-1">Your email (for your payment receipt)</label>
+      <input id="buyer-email" type="email" required autocomplete="email" inputmode="email" value="${e(vars.email)}" class="w-full rounded-xl border border-slate-300 bg-white p-3 mb-3 text-base">
+      <button id="buy-button" type="submit" class="buy">${e(label || 'Yes, I want clarity')} &middot; ${e(vars.price)}</button>
+      <p id="checkout-error" role="alert" class="text-base text-red-700 mt-3" style="display:none"></p>
+    </form>
+    <p class="text-sm text-center text-slate-700 mt-3" style="margin-bottom:0">Secure payment with Paystack</p>
+  </div>`;
+}
+
+// All typed text is escaped. Only the shortcodes below can create HTML.
+function render_offer_template(template, vars) {
+  const wrappers = {
+    big: ['<div class="big">', '</div>'],
+    box: ['<div class="box">', '</div>'],
+    card: ['<div class="card">', '</div>'],
+    center: ['<div class="text-center" style="text-align:center">', '</div>'],
+    button: ['<a href="#get-it" class="buy mb-5">', '</a>'],
+  };
+  const fill = html => html
+    .replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>')
+    .replace(/\{(name|price|product)\}/g, (_, k) => e(vars[k]));
+  const textBlock = (text, inButton) => {
+    if (inButton) return fill(e(text.trim()));
+    return text.split(/\n\s*\n/).map(t => t.trim()).filter(Boolean)
+      .map(t => '<p>' + fill(e(t)).replace(/\n/g, '<br>') + '</p>').join('');
+  };
+
+  let html = '', buffer = '', hasCheckout = false;
+  const open = [];
+  const flush = () => { html += textBlock(buffer, open[open.length - 1] === 'button'); buffer = ''; };
+  const parts = String(template).replace(/\r\n?/g, '\n')
+    .split(/(\[\/?(?:big|box|card|center|button|image|audio|youtube|checkout)(?![a-z])[^\]\n]*\])/i);
+
+  for (let i = 0; i < parts.length; i++) {
+    if (i % 2 === 0) { buffer += parts[i]; continue; }
+    const m = parts[i].match(/^\[(\/?)([a-z]+)\s*([^\]]*)\]$/i);
+    const closing = m[1] === '/', tag = m[2].toLowerCase(), attrs = shortcode_attrs(m[3]);
+    flush();
+    if (wrappers[tag]) {
+      if (!closing) { html += wrappers[tag][0]; open.push(tag); }
+      else if (open.includes(tag)) {
+        let last;
+        do { last = open.pop(); html += wrappers[last][1]; } while (last !== tag);
+      }
+    } else if (!closing) {
+      const url = safe_media_url(attrs.url);
+      if (tag === 'image' && url) {
+        html += `<img src="${e(url)}" alt="${e(attrs.alt || '')}" loading="lazy" class="media">`;
+      } else if (tag === 'audio' && url) {
+        html += (attrs.title ? `<p><strong>${e(attrs.title)}</strong></p>` : '') +
+          `<audio controls preload="metadata" src="${e(url)}" class="media"></audio>`;
+      } else if (tag === 'youtube' && youtube_id(attrs.url)) {
+        html += `<iframe src="https://www.youtube-nocookie.com/embed/${youtube_id(attrs.url)}" title="Video" class="media" style="aspect-ratio:16/9;border:0" allow="encrypted-media; picture-in-picture" allowfullscreen loading="lazy"></iframe>`;
+      } else if (tag === 'checkout' && !hasCheckout) {
+        hasCheckout = true;
+        html += checkout_block(vars, attrs.button);
+      }
+    }
+  }
+  flush();
+  while (open.length) html += wrappers[open.pop()][1];
+  // The buy button can never go missing, even if [checkout] is deleted.
+  if (!hasCheckout) html += '<div class="card">' + checkout_block(vars, '') + '</div>';
+  return html;
+}
+
+// ---------------------------------------------------------------------------
+// Media uploads, stored in D1 in pieces (no extra Cloudflare service needed)
+// ---------------------------------------------------------------------------
+const MEDIA_MAX_BYTES = 5 * 1024 * 1024;
+const MEDIA_CHUNK_BYTES = 800 * 1024;
+const MEDIA_TYPES = {
+  jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp', gif: 'image/gif',
+  mp3: 'audio/mpeg', m4a: 'audio/mp4', aac: 'audio/aac', wav: 'audio/wav', ogg: 'audio/ogg', opus: 'audio/ogg',
+};
+
+async function ensure_media_tables(env) {
+  await env.DB.prepare(
+    `CREATE TABLE IF NOT EXISTS media (id TEXT PRIMARY KEY, filename TEXT, content_type TEXT NOT NULL, size INTEGER NOT NULL, created_at TEXT NOT NULL DEFAULT (datetime('now')))`
+  ).run();
+  await env.DB.prepare(
+    `CREATE TABLE IF NOT EXISTS media_chunks (media_id TEXT NOT NULL, seq INTEGER NOT NULL, data BLOB NOT NULL, PRIMARY KEY (media_id, seq))`
+  ).run();
+}
+
+async function handleAdminMediaUpload(request, env, ctx) {
+  if (!(await is_admin(request, env, ctx.session))) return jsonResponse({ message: 'Authentication required.' }, 401);
+  let file; try { file = (await request.formData()).get('file'); } catch {}
+  if (!file || typeof file === 'string') return jsonResponse({ message: 'Choose a file first.' }, 422);
+  const ext = String(file.name || '').split('.').pop().toLowerCase();
+  const type = MEDIA_TYPES[ext];
+  if (!type) return jsonResponse({ message: 'Use JPG, PNG, WEBP, GIF, MP3, M4A, AAC, WAV or OGG.' }, 422);
+  if (!file.size || file.size > MEDIA_MAX_BYTES) return jsonResponse({ message: 'The file must be 5 MB or smaller.' }, 422);
+
+  await ensure_media_tables(env);
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  const id = randomHex(16);
+  for (let seq = 0, at = 0; at < bytes.length; seq++, at += MEDIA_CHUNK_BYTES) {
+    await env.DB.prepare('INSERT INTO media_chunks (media_id, seq, data) VALUES (?, ?, ?)')
+      .bind(id, seq, bytes.slice(at, at + MEDIA_CHUNK_BYTES)).run();
+  }
+  await env.DB.prepare('INSERT INTO media (id, filename, content_type, size) VALUES (?, ?, ?, ?)')
+    .bind(id, String(file.name).slice(0, 200), type, bytes.length).run();
+  const url = '/media/' + id;
+  const shortcode = type.startsWith('image/') ? `[image url="${url}"]` : `[audio url="${url}"]`;
+  return jsonResponse({ url, shortcode });
+}
+
+async function handleMedia(request, env, ctx, params) {
+  await ensure_media_tables(env);
+  const meta = await env.DB.prepare('SELECT * FROM media WHERE id = ?').bind(params.id).first();
+  if (!meta) return textResponse('Not found.', 'text/plain', 404);
+  const res = await env.DB.prepare('SELECT data FROM media_chunks WHERE media_id = ? ORDER BY seq').bind(meta.id).all();
+  const bytes = new Uint8Array(meta.size);
+  let at = 0;
+  for (const row of res.results || []) {
+    const part = new Uint8Array(row.data);
+    bytes.set(part, at);
+    at += part.length;
+  }
+  const headers = {
+    'Content-Type': meta.content_type,
+    'Cache-Control': 'public, max-age=31536000, immutable',
+    'X-Content-Type-Options': 'nosniff',
+    'Accept-Ranges': 'bytes',
+  };
+  // iPhones need byte ranges to play audio.
+  const range = (request.headers.get('Range') || '').match(/^bytes=(\d*)-(\d*)$/);
+  if (range && (range[1] || range[2])) {
+    const start = range[1] ? Number(range[1]) : Math.max(0, meta.size - Number(range[2]));
+    const end = range[1] && range[2] ? Math.min(Number(range[2]), meta.size - 1) : meta.size - 1;
+    if (start > end || start >= meta.size) {
+      return new Response(null, { status: 416, headers: { 'Content-Range': 'bytes */' + meta.size } });
+    }
+    headers['Content-Range'] = `bytes ${start}-${end}/${meta.size}`;
+    headers['Content-Length'] = String(end - start + 1);
+    return new Response(bytes.slice(start, end + 1), { status: 206, headers });
+  }
+  headers['Content-Length'] = String(meta.size);
+  return new Response(bytes, { headers });
+}
+
+function viewAdminOfferEditor(csrf, currentUser, pages) {
+  const body = `
+<main class="max-w-3xl mx-auto px-4 py-6 space-y-4" x-data="offerEditor()">
+  <div>
+    <h2 class="text-xl font-bold">Offer pages</h2>
+    <p class="text-sm text-slate-500">Each quiz pattern has its own page. Choose one, edit it, save, then preview.</p>
+  </div>
+  <select x-model="current" class="w-full rounded-lg border border-slate-300 p-3 bg-white font-semibold">
+    <template x-for="(p, key) in pages" :key="key"><option :value="key" :selected="key === current" x-text="p.label + (p.dirty ? ' (not saved)' : '')"></option></template>
+  </select>
+
+  <div class="bg-white rounded-2xl border p-4 space-y-3">
+    <p class="text-sm font-semibold">Tap to insert where your cursor is</p>
+    <div class="flex flex-wrap gap-2">
+      <template x-for="s in snippets" :key="s.label">
+        <button type="button" @click="insert(s.code)" class="rounded-lg bg-slate-100 px-3 py-2 text-sm font-medium" x-text="s.label"></button>
+      </template>
+    </div>
+    <label class="block rounded-lg border-2 border-dashed p-3 text-sm">
+      <span class="font-semibold" x-text="uploading ? 'Uploading...' : 'Upload a picture or audio (5 MB max)'"></span>
+      <input type="file" accept="image/jpeg,image/png,image/webp,image/gif,audio/*,.mp3,.m4a,.aac,.wav,.ogg,.opus" @change="upload($event)" :disabled="uploading" class="block mt-2 w-full text-sm">
+    </label>
+    <textarea x-ref="box" x-model="pages[current].content" @input="pages[current].dirty = true" rows="24" maxlength="${OFFER_PAGE_MAX}" class="w-full rounded-lg border border-slate-300 p-3 text-sm font-mono leading-relaxed"></textarea>
+    <p x-show="error" x-text="error" class="text-sm text-red-600"></p>
+    <div class="flex flex-wrap gap-2">
+      <button type="button" @click="save()" class="rounded-lg bg-indigo-600 text-white px-4 py-2.5 text-sm font-semibold">Save this page</button>
+      <a :href="'/admin/offer/preview/' + current" target="_blank" rel="noopener" class="rounded-lg bg-slate-900 text-white px-4 py-2.5 text-sm font-semibold">Preview saved page</a>
+      <button type="button" @click="reset()" class="rounded-lg border px-4 py-2.5 text-sm font-semibold">Restore original</button>
+    </div>
+  </div>
+
+  <div class="bg-white rounded-2xl border p-4 text-sm space-y-2">
+    <p class="font-semibold">Shortcodes</p>
+    <p><code>[big]...[/big]</code> large heading text</p>
+    <p><code>[box]...[/box]</code> light blue box</p>
+    <p><code>[card]...[/card]</code> pale blue section</p>
+    <p><code>[center]...[/center]</code> centred section</p>
+    <p><code>[button]Words[/button]</code> button that jumps down to payment</p>
+    <p><code>[checkout button="Words"]</code> price, email and pay button (once per page; added at the bottom if you remove it)</p>
+    <p><code>[image url="..." alt="..."]</code> picture</p>
+    <p><code>[audio url="..." title="..."]</code> audio player</p>
+    <p><code>[youtube url="..."]</code> YouTube video</p>
+    <p><code>**words**</code> bold. <code>{name}</code> <code>{price}</code> <code>{product}</code> fill in automatically.</p>
+    <p class="text-slate-500">Leave an empty line to start a new paragraph. MP3 or M4A audio plays on the most phones. Uploaded files can be seen by anyone who has their link, so never upload your paid book here.</p>
+  </div>
+</main>
+<script>
+function offerEditor(){
+  return {
+    pages: ${JSON.stringify(pages).replace(/</g, '\\u003c')},
+    current: 'past_hurt',
+    error: '',
+    uploading: false,
+    snippets: [
+      {label:'Heading', code:'[big]Your heading[/big]'},
+      {label:'Blue box', code:'[box]\\nYour words\\n[/box]'},
+      {label:'Section', code:'[card]\\nYour words\\n[/card]'},
+      {label:'Button', code:'[button]Show me a better way[/button]'},
+      {label:'Payment', code:'[checkout button="Yes, I want clarity"]'},
+      {label:'Image link', code:'[image url="https://" alt=""]'},
+      {label:'Audio link', code:'[audio url="https://" title="Listen"]'},
+      {label:'YouTube', code:'[youtube url="https://"]'},
+      {label:'Name', code:'{name}'}
+    ],
+    init(){
+      window.addEventListener('beforeunload', ev => { if (Object.values(this.pages).some(p => p.dirty)) { ev.preventDefault(); ev.returnValue = ''; } });
+    },
+    insert(code, key){
+      key = key || this.current;
+      const box = this.$refs.box, page = this.pages[key];
+      const at = key === this.current ? box.selectionStart : page.content.length;
+      const to = key === this.current ? box.selectionEnd : page.content.length;
+      page.content = page.content.slice(0, at) + '\\n\\n' + code + '\\n\\n' + page.content.slice(to);
+      page.dirty = true;
+    },
+    async upload(ev){
+      const file = ev.target.files[0], key = this.current;
+      if (!file) return;
+      this.error = ''; this.uploading = true;
+      try {
+        const form = new FormData(); form.append('file', file);
+        const res = await fetch('/api/admin/media', {method:'POST', headers:{'X-CSRF-Token':csrfToken(),'X-Requested-With':'XMLHttpRequest'}, body:form});
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.message || 'Upload failed.');
+        this.insert(data.shortcode, key);
+        showToast('Uploaded. Now save the page.');
+      } catch (err) { this.error = err.message; }
+      finally { this.uploading = false; ev.target.value = ''; }
+    },
+    async save(content){
+      const key = this.current, page = this.pages[key];
+      this.error = '';
+      try {
+        const data = await apiFetch('/api/admin/offer/save', {method:'POST', body:{page:key, content: content === '' ? '' : page.content}});
+        page.content = data.content; page.dirty = false;
+        showToast('Saved.');
+      } catch (err) { this.error = err.message; }
+    },
+    reset(){
+      if (confirm('Replace this page with the original wording? Your changes to it will be lost.')) this.save('');
+    }
+  };
+}
+</script>`;
+  return pageLayout({ title: 'Offer pages', csrf, body, currentUser });
+}
+
+async function handleAdminOfferEditor(request, env, ctx) {
+  const user = await is_admin(request, env, ctx.session);
+  if (!user) return redirectResponse('/admin/login');
+  const pages = {};
+  for (const [key, label] of Object.entries(OFFER_PAGES)) {
+    pages[key] = { label, content: await offer_template(env, key), dirty: false };
+  }
+  return htmlResponse(viewAdminOfferEditor(ctx.session.csrf, user, pages));
+}
+
+async function handleAdminOfferSave(request, env, ctx) {
+  if (!(await is_admin(request, env, ctx.session))) return jsonResponse({ message: 'Authentication required.' }, 401);
+  let body; try { body = await request.json(); } catch { body = {}; }
+  const key = String(body.page || '');
+  if (!Object.hasOwn(OFFER_PAGES, key) || typeof body.content !== 'string') return jsonResponse({ message: 'Invalid page.' }, 422);
+  if (body.content.length > OFFER_PAGE_MAX) return jsonResponse({ message: 'This page is too long.' }, 422);
+  await setting_set(env, 'offer_page_' + key, body.content.trim() ? body.content : null);
+  return jsonResponse({ content: await offer_template(env, key) });
+}
+
+async function handleAdminOfferPreview(request, env, ctx, params) {
+  if (!(await is_admin(request, env, ctx.session))) return redirectResponse('/admin/login');
+  if (!Object.hasOwn(OFFER_PAGES, params.page)) return htmlResponse(view404(env, ctx.session.csrf, null), 404);
+  return htmlResponse(viewOffer({
+    attempt: { attempt_id: 'preview' },
+    lead: { first_name: 'Beatrice' },
+    offer: await offer_settings(env),
+    template: await offer_template(env, params.page),
+    preview: true,
+    pixelId: '',
+    csrf: ctx.session.csrf,
+  }));
 }
 
 // ---------------------------------------------------------------------------
@@ -2715,6 +3094,17 @@ function viewAdminSettings(csrf, currentUser) {
         <label class="block text-sm font-medium text-slate-700">Product name</label>
         <input x-model="settings.offer_product_name" placeholder="Rest &amp; Assured" class="mt-1 w-full rounded-lg border border-slate-300 p-2.5 text-sm">
       </div>
+      <div class="sm:col-span-2 rounded-lg border p-3">
+        <label class="block text-sm font-medium text-slate-700">Paystack secret key</label>
+        <p class="mt-1 text-xs font-semibold text-slate-700" x-text="settings.paystack_key_status"></p>
+        <input x-model="settings.paystack_secret_new" type="password" autocomplete="new-password" autocapitalize="off" spellcheck="false" placeholder="Paste sk_test_... or sk_live_... to add or change" class="mt-2 w-full rounded-lg border border-slate-300 p-2.5 text-sm">
+        <p class="mt-1 text-xs text-slate-400">Hidden after saving. Leave empty to keep the current key. No public key is needed.</p>
+        <label class="mt-2 flex items-center gap-2 text-xs text-slate-600"><input type="checkbox" x-model="settings.paystack_secret_remove"> Remove the key saved here</label>
+        <p class="mt-2 text-xs text-slate-600 break-all">Webhook URL to paste in Paystack: <code x-text="window.location.origin + '/api/paystack/webhook'"></code></p>
+      </div>
+      <div class="sm:col-span-2">
+        <a href="/admin/offer" class="text-sm font-semibold text-indigo-600 underline">Edit the offer pages</a>
+      </div>
       <div class="sm:col-span-2">
         <label class="block text-sm font-medium text-slate-700">Book download link (shown only after payment is confirmed)</label>
         <input x-model="settings.offer_delivery_url" placeholder="https://..." class="mt-1 w-full rounded-lg border border-slate-300 p-2.5 text-sm">
@@ -2784,7 +3174,7 @@ function settingsPage(){
     },
     async saveSettings(){
       this.settingsError = '';
-      try { await apiFetch('/api/admin/settings/save', { method:'POST', body:this.settings }); showToast('Settings saved.'); }
+      try { await apiFetch('/api/admin/settings/save', { method:'POST', body:this.settings }); showToast('Settings saved.'); await this.load(); }
       catch (e) { this.settingsError = e.message; }
     },
     async addWebhook(){
@@ -3317,6 +3707,9 @@ async function handleAdminSettingsData(request, env, ctx) {
       offer_price_naira: await setting_get(env, 'offer_price_naira', String(OFFER_DEFAULT_PRICE_NAIRA)),
       offer_product_name: await setting_get(env, 'offer_product_name', OFFER_DEFAULT_PRODUCT),
       offer_delivery_url: await setting_get(env, 'offer_delivery_url', ''),
+      paystack_key_status: await paystack_key_status(env),
+      paystack_secret_new: '',
+      paystack_secret_remove: false,
     },
     webhooks: await webhook_all(env),
   });
@@ -3344,6 +3737,13 @@ async function handleAdminSettingsSave(request, env, ctx) {
   if (deliveryUrl && (!/^https:\/\/\S+$/i.test(deliveryUrl) || deliveryUrl.length > 1000)) {
     return jsonResponse({ message: 'Download link must start with https://' }, 422);
   }
+  const newKey = String(body.paystack_secret_new || '').trim();
+  if (newKey.startsWith('pk_')) return jsonResponse({ message: 'That is your PUBLIC key. Paste the SECRET key (starts with sk_).' }, 422);
+  if (newKey && !/^sk_(test|live)_[A-Za-z0-9]{10,200}$/.test(newKey)) {
+    return jsonResponse({ message: 'That does not look like a Paystack secret key.' }, 422);
+  }
+  if (newKey) await setting_set(env, 'paystack_secret_enc', await encrypt_secret(env, newKey));
+  else if (body.paystack_secret_remove === true) await setting_set(env, 'paystack_secret_enc', null);
   await setting_set(env, 'offer_price_naira', price || null);
   await setting_set(env, 'offer_product_name', productName || null);
   await setting_set(env, 'offer_delivery_url', deliveryUrl || null);
@@ -3548,6 +3948,11 @@ const ROUTES = [
   ['GET',  '/offer/{attemptId}',                             handleOffer],
   ['POST', '/api/checkout',                                  handleCheckout],
   ['GET',  '/payment/callback',                              handlePaymentCallback],
+  ['GET',  '/media/{id}',                                    handleMedia],
+  ['GET',  '/admin/offer',                                   handleAdminOfferEditor],
+  ['GET',  '/admin/offer/preview/{page}',                    handleAdminOfferPreview],
+  ['POST', '/api/admin/offer/save',                          handleAdminOfferSave],
+  ['POST', '/api/admin/media',                               handleAdminMediaUpload],
 
   ['GET',  '/api/quiz/{slug}/questions',                     handleQuestions],
   ['POST', '/api/quiz/{slug}/lead',                          handleLead],
@@ -3599,6 +4004,9 @@ export default {
       if (request.method === 'POST' && pathname === '/api/paystack/webhook') {
         return await handlePaystackWebhook(request, env);
       }
+
+      const mediaMatch = request.method === 'GET' && pathname.match(/^\/media\/([a-f0-9]{32})$/);
+      if (mediaMatch) return await handleMedia(request, env, null, { id: mediaMatch[1] });
 
       const { session, needsRefresh } = await readSession(request, env);
       const ctx = { session: session || freshSession(), needsRefresh: !!needsRefresh };
