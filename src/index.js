@@ -1762,14 +1762,14 @@ function viewOffer({ attempt, lead, offer, template, preview, pixelId, csrf }) {
 
   const body = `
 <style>
-.offer{font-family:Georgia,'Times New Roman',serif;background:#fff;color:#000;font-size:1.125rem;line-height:1.75;overflow-wrap:break-word}
+.offer{font-family:Georgia,'Times New Roman',serif;background:#fbf7f2;color:#2b2127;font-size:1.125rem;line-height:1.75;overflow-wrap:break-word}
 .offer p{margin:0 0 1.15rem}
-.offer .big p{font-size:1.5rem;line-height:1.4;font-weight:700}
-.offer .box{background:#dbeefd;border-radius:14px;padding:.9rem 1.1rem;font-style:italic;margin:0 0 1.25rem}
+.offer .big p{font-size:var(--fs,1.5rem);line-height:1.4;font-weight:700;color:#5b1f3a}
+.offer .box{border-left:3px solid #c9879f;padding-left:1rem;font-style:italic;margin:0 0 1.25rem}
 .offer .box p{margin:.35rem 0}
-.offer .card{background:#eaf6fe;border-radius:16px;padding:1.5rem;margin:2rem 0}
+.offer .card{background:#fff;border:1px solid #ffe4e6;border-radius:16px;padding:1.5rem;margin:2rem 0;box-shadow:0 1px 2px rgba(0,0,0,.06)}
 .offer .media{display:block;width:100%;max-width:100%;border-radius:12px;margin:0 0 1.25rem}
-.offer .buy{display:block;width:100%;background:#add8f7;color:#000;font-weight:700;border:0;border-radius:14px;padding:1rem;font-size:1.15rem;text-align:center;text-decoration:none}
+.offer .buy{display:block;width:100%;background:#5b1f3a;color:#fff;font-weight:700;border:0;border-radius:14px;padding:1rem;font-size:1.15rem;text-align:center;text-decoration:none}
 .offer .buy:disabled{opacity:.6}
 </style>
 <main class="offer min-h-screen px-5 py-10">
@@ -1823,20 +1823,20 @@ function viewPaymentStatus({ purchase, offer, whatsappNumber, pixelId, csrf }) {
   const paid = purchase.status === 'paid';
   let action = '';
   if (paid && offer.deliveryUrl) {
-    action = `<a href="${e(offer.deliveryUrl)}" rel="noopener noreferrer" class="mt-6 block rounded-xl text-black font-bold py-4" style="background:#add8f7">Get your book</a>
+    action = `<a href="${e(offer.deliveryUrl)}" rel="noopener noreferrer" class="mt-6 block rounded-xl bg-emerald-700 text-white font-bold py-4">Get your book</a>
       <p class="mt-3 text-sm text-slate-700">Save this page so you can come back to your download.</p>`;
   } else if (paid && whatsappNumber) {
     const msg = 'Hi, I have paid for ' + purchase.product_name + '. My payment reference is ' + purchase.reference;
-    action = `<a href="https://api.whatsapp.com/send?phone=${encodeURIComponent(whatsappNumber)}&text=${encodeURIComponent(msg)}" class="mt-6 block rounded-xl text-black font-bold py-4" style="background:#add8f7">Get your book on WhatsApp</a>`;
+    action = `<a href="https://api.whatsapp.com/send?phone=${encodeURIComponent(whatsappNumber)}&text=${encodeURIComponent(msg)}" class="mt-6 block rounded-xl bg-emerald-700 text-white font-bold py-4">Get your book on WhatsApp</a>`;
   } else if (paid) {
     action = `<p class="mt-4">Keep your payment reference below and send it to the seller to receive your book.</p>`;
   } else {
-    action = `<a href="" onclick="location.reload();return false" class="mt-6 block rounded-xl text-black font-bold py-4" style="background:#add8f7">Check my payment again</a>
+    action = `<a href="" onclick="location.reload();return false" class="mt-6 block rounded-xl bg-slate-900 text-white font-bold py-4">Check my payment again</a>
       <a href="/offer/${e(purchase.attempt_id)}" class="mt-4 block underline text-slate-600">I did not pay. Take me back</a>`;
   }
 
   const body = `
-<main class="min-h-screen flex items-center justify-center px-5 py-12 bg-white text-black">
+<main class="min-h-screen flex items-center justify-center px-5 py-12 bg-slate-50">
   <div class="max-w-md w-full bg-white rounded-2xl border p-7 text-center">
     <h1 class="text-2xl font-black">${paid ? 'Payment confirmed. Thank you!' : 'We have not confirmed your payment yet'}</h1>
     <p class="mt-3 text-slate-600">${paid ? e(purchase.product_name) + ' is yours.' : 'If you have been debited, wait a minute and check again. Please do not pay twice.'}</p>
@@ -2081,13 +2081,26 @@ function youtube_id(url) {
   return m ? m[1] : '';
 }
 
-function checkout_block(vars, label) {
+// Only colours, a size in pixels and an alignment are accepted, so typed attributes cannot inject code.
+function style_attr(tag, attrs, defaultAlign) {
+  const colour = v => /^(#[0-9a-f]{3,8}|[a-z]{3,20})$/i.test(String(v || '').trim()) ? String(v).trim() : '';
+  const out = [];
+  if (colour(attrs.color)) out.push('color:' + colour(attrs.color));
+  if (colour(attrs.bg)) out.push('background:' + colour(attrs.bg));
+  const size = parseInt(attrs.size, 10);
+  if (size >= 10 && size <= 80) out.push((tag === 'big' ? '--fs:' : 'font-size:') + size + 'px');
+  const align = ['left', 'center', 'right'].includes(String(attrs.align).toLowerCase()) ? attrs.align.toLowerCase() : defaultAlign;
+  if (align) out.push('text-align:' + align);
+  return out.length ? ` style="${out.join(';')}"` : '';
+}
+
+function checkout_block(vars, label, styleAttrs) {
   return `<div id="get-it">
-    <p class="text-center" style="margin-bottom:.75rem"><span style="font-size:2.25rem;font-weight:700">${e(vars.price)}</span></p>
+    <p class="text-center" style="margin-bottom:.75rem"><span style="font-size:2.25rem;font-weight:700;color:#5b1f3a">${e(vars.price)}</span></p>
     <form id="checkout-form" novalidate>
       <label for="buyer-email" class="block text-base font-bold mb-1">Your email (for your payment receipt)</label>
       <input id="buyer-email" type="email" required autocomplete="email" inputmode="email" value="${e(vars.email)}" class="w-full rounded-xl border border-slate-300 bg-white p-3 mb-3 text-base">
-      <button id="buy-button" type="submit" class="buy">${e(label || 'Yes, I want clarity')} &middot; ${e(vars.price)}</button>
+      <button id="buy-button" type="submit" class="buy"${styleAttrs || ''}>${e(label || 'Yes, I want clarity')} &middot; ${e(vars.price)}</button>
       <p id="checkout-error" role="alert" class="text-base text-red-700 mt-3" style="display:none"></p>
     </form>
     <p class="text-sm text-center text-slate-700 mt-3" style="margin-bottom:0">Secure payment with Paystack</p>
@@ -2097,13 +2110,15 @@ function checkout_block(vars, label) {
 // All typed text is escaped. Only the shortcodes below can create HTML.
 function render_offer_template(template, vars) {
   const wrappers = {
-    big: ['<div class="big">', '</div>'],
-    box: ['<div class="box">', '</div>'],
-    card: ['<div class="card">', '</div>'],
-    center: ['<div class="text-center" style="text-align:center">', '</div>'],
-    button: ['<a href="#get-it" class="buy mb-5">', '</a>'],
+    big: [s => `<div class="big"${s}>`, '</div>'],
+    box: [s => `<div class="box"${s}>`, '</div>'],
+    card: [s => `<div class="card"${s}>`, '</div>'],
+    center: [s => `<div${s}>`, '</div>'],
+    button: [s => `<a href="#get-it" class="buy mb-5"${s}>`, '</a>'],
   };
-  const fill = html => html
+  const inline = html => html.replace(/\[text((?:\s[^\]]*)?)\]([\s\S]*?)\[\/text\]/gi,
+    (_, a, words) => `<span${style_attr('text', shortcode_attrs(a.replace(/&quot;/g, '"')) , '')}>${words}</span>`);
+  const fill = html => inline(html)
     .replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>')
     .replace(/\{(name|price|product)\}/g, (_, k) => e(vars[k]));
   const textBlock = (text, inButton) => {
@@ -2124,7 +2139,7 @@ function render_offer_template(template, vars) {
     const closing = m[1] === '/', tag = m[2].toLowerCase(), attrs = shortcode_attrs(m[3]);
     flush();
     if (wrappers[tag]) {
-      if (!closing) { html += wrappers[tag][0]; open.push(tag); }
+      if (!closing) { html += wrappers[tag][0](style_attr(tag, attrs, tag === 'center' ? 'center' : '')); open.push(tag); }
       else if (open.includes(tag)) {
         let last;
         do { last = open.pop(); html += wrappers[last][1]; } while (last !== tag);
@@ -2140,7 +2155,7 @@ function render_offer_template(template, vars) {
         html += `<iframe src="https://www.youtube-nocookie.com/embed/${youtube_id(attrs.url)}" title="Video" class="media" style="aspect-ratio:16/9;border:0" allow="encrypted-media; picture-in-picture" allowfullscreen loading="lazy"></iframe>`;
       } else if (tag === 'checkout' && !hasCheckout) {
         hasCheckout = true;
-        html += checkout_block(vars, attrs.button);
+        html += checkout_block(vars, attrs.button, style_attr('checkout', attrs, ''));
       }
     }
   }
@@ -2261,14 +2276,18 @@ function viewAdminOfferEditor(csrf, currentUser, pages) {
   <div class="bg-white rounded-2xl border p-4 text-sm space-y-2">
     <p class="font-semibold">Shortcodes</p>
     <p><code>[big]...[/big]</code> large heading text</p>
-    <p><code>[box]...[/box]</code> light blue box</p>
-    <p><code>[card]...[/card]</code> pale blue section</p>
+    <p><code>[box]...[/box]</code> highlighted box with a line on the left</p>
+    <p><code>[card]...[/card]</code> white section with a soft border</p>
     <p><code>[center]...[/center]</code> centred section</p>
     <p><code>[button]Words[/button]</code> button that jumps down to payment</p>
     <p><code>[checkout button="Words"]</code> price, email and pay button (once per page; added at the bottom if you remove it)</p>
     <p><code>[image url="..." alt="..."]</code> picture</p>
     <p><code>[audio url="..." title="..."]</code> audio player</p>
     <p><code>[youtube url="..."]</code> YouTube video</p>
+    <p><code>[text color="#1e6fd9" size="22"]words[/text]</code> colour or size for words inside a paragraph</p>
+    <p class="font-semibold pt-2">Options you can add inside any opening shortcode</p>
+    <p><code>color="#1e6fd9"</code> text colour &middot; <code>bg="#dbeefd"</code> background colour &middot; <code>size="24"</code> text size &middot; <code>align="center"</code> (left, center or right)</p>
+    <p>Example: <code>[box bg="#fff3cd" color="#000"]...[/box]</code> or <code>[button bg="#1e6fd9" color="#fff"]Buy now[/button]</code>. Use a colour code like #1e6fd9 or a plain colour name like red.</p>
     <p><code>**words**</code> bold. <code>{name}</code> <code>{price}</code> <code>{product}</code> fill in automatically.</p>
     <p class="text-slate-500">Leave an empty line to start a new paragraph. MP3 or M4A audio plays on the most phones. Uploaded files can be seen by anyone who has their link, so never upload your paid book here.</p>
   </div>
@@ -2289,6 +2308,7 @@ function offerEditor(){
       {label:'Image link', code:'[image url="https://" alt=""]'},
       {label:'Audio link', code:'[audio url="https://" title="Listen"]'},
       {label:'YouTube', code:'[youtube url="https://"]'},
+      {label:'Coloured words', code:'[text color="#1e6fd9"]words[/text]'},
       {label:'Name', code:'{name}'}
     ],
     init(){
