@@ -1782,7 +1782,7 @@ function viewOffer({ attempt, lead, offer, template, preview, pixelId, csrf }) {
 <main class="offer min-h-screen px-5 py-10">
   <div class="max-w-xl mx-auto">
     ${content}
-    <p class="text-sm text-center text-slate-700 mt-8">Neither this quiz nor this book can tell you whether a partner is cheating, and neither is a clinical diagnosis. If you are in distress or feel unsafe, please reach out to a qualified professional or someone you trust.</p>
+    
   </div>
 </main>
 <script>
