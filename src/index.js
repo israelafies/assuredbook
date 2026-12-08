@@ -1354,68 +1354,117 @@ function viewQuizLanding(quiz, csrf, pixelId) {
   </div>
 </div>
 
-<div x-show="stage === 'quiz'" x-cloak class="min-h-screen bg-slate-50 flex flex-col">
-  <div class="h-1.5 bg-slate-200">
-    <div class="h-1.5 bg-indigo-600 transition-all duration-300" :style="'width:' + progressPercent + '%'"></div>
-  </div>
-  <div class="flex-1 flex items-center justify-center px-4 py-10">
-    <div class="max-w-xl w-full">
-      <template x-for="(q, idx) in questions" :key="q.id">
-        <div x-show="currentIndex === idx" x-cloak class="animate-fade-in-up">
-          <p class="text-xs font-bold uppercase tracking-widest text-indigo-500" x-text="'Question ' + (idx + 1) + ' of ' + questions.length"></p>
-          <h2 class="mt-2 text-xl font-bold text-slate-950" x-text="q.question_text"></h2>
-          <p x-show="q.explanation" x-text="q.explanation" class="mt-2 text-slate-500 text-sm"></p>
-          <div class="mt-6 space-y-2">
-            <template x-if="['single_choice','yes_no','dropdown'].includes(q.type)">
-              <div class="space-y-2">
-                <template x-for="opt in q.options" :key="opt.id">
-                  <button type="button" @click="selectSingle(q, opt)"
-                    class="w-full text-left rounded-xl border-2 p-4 hover:border-indigo-500 hover:bg-indigo-50/50 transition"
-                    :class="answers[q.id] === opt.id ? 'border-indigo-600 bg-indigo-50' : 'border-slate-200'">
-                    <span x-text="opt.option_text"></span>
-                  </button>
-                </template>
-              </div>
-            </template>
-            <template x-if="q.type === 'multiple_choice'">
-              <div class="space-y-2">
-                <template x-for="opt in q.options" :key="opt.id">
-                  <label class="flex items-center gap-3 rounded-xl border-2 p-4 cursor-pointer hover:border-indigo-500"
-                    :class="(answers[q.id] || []).includes(opt.id) ? 'border-indigo-600 bg-indigo-50' : 'border-slate-200'">
-                    <input type="checkbox" class="rounded border-slate-300 text-indigo-600" @change="toggleMulti(q, opt)" :checked="(answers[q.id] || []).includes(opt.id)">
-                    <span x-text="opt.option_text"></span>
-                  </label>
-                </template>
-                <button type="button" @click="next(q)" class="mt-3 w-full rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold py-3.5">Next</button>
-              </div>
-            </template>
-            <template x-if="q.type === 'rating'">
-              <div>
-                <div class="flex gap-2 justify-center">
-                  <template x-for="n in 5" :key="n">
-                    <button type="button" @click="answers[q.id] = n"
-                      class="h-12 w-12 rounded-full border-2 font-bold transition"
-                      :class="answers[q.id] === n ? 'border-indigo-600 bg-indigo-600 text-white' : 'border-slate-200 hover:border-indigo-400'"
-                      x-text="n"></button>
-                  </template>
-                </div>
-                <button type="button" @click="next(q)" class="mt-5 w-full rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold py-3.5">Next</button>
-              </div>
-            </template>
-            <template x-if="['text','email','phone','number'].includes(q.type)">
-              <div>
-                <input :type="q.type === 'number' ? 'number' : (q.type === 'email' ? 'email' : 'text')" x-model="answers[q.id]" @keydown.enter.prevent="next(q)"
-                  class="w-full rounded-xl border-2 border-slate-200 p-4 focus:border-indigo-500 outline-none">
-                <button type="button" @click="next(q)" class="mt-4 w-full rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold py-3.5">Next</button>
-              </div>
-            </template>
-          </div>
-          <button x-show="idx > 0" type="button" @click="currentIndex--" class="mt-4 text-sm text-slate-400 hover:text-slate-600">Back</button>
-        </div>
-      </template>
-      <p x-show="submitting" x-cloak class="text-center text-slate-500 mt-6">Calculating your result...</p>
-      <p x-show="error" x-text="error" class="text-center text-red-600 mt-4"></p>
+<div x-show="stage === 'quiz'" x-cloak class="rq-quiz">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Libre+Caslon+Text:wght@400;700&family=Nunito+Sans:wght@400;600;700;800&display=swap" rel="stylesheet">
+  <style>
+    .rq-quiz{min-height:100vh;min-height:100dvh;background:#fdf6f1;color:#2a1530;font-family:'Nunito Sans',ui-sans-serif,system-ui,sans-serif}
+    .rq-wrap{max-width:480px;margin:0 auto;padding:28px 22px 36px;display:flex;flex-direction:column;min-height:100vh;min-height:100dvh}
+    .rq-brand{display:flex;align-items:center;gap:10px;margin-bottom:34px}
+    .rq-brand img{height:44px;width:auto;border-radius:10px}
+    .rq-mark{width:46px;height:38px;border-radius:14px;background:#f3d48e;display:flex;align-items:center;justify-content:center;flex:none}
+    .rq-brand-name{font-family:'Libre Caslon Text',Georgia,serif;font-size:30px;line-height:1;color:#4a1942;letter-spacing:-.02em}
+    .rq-meta{display:flex;justify-content:space-between;align-items:baseline;font-size:17px;color:#6b5560;margin-bottom:12px}
+    .rq-meta .rq-time{color:#2a1530;font-variant-numeric:tabular-nums}
+    .rq-meta .rq-time.rq-calm{color:#c9506e;font-weight:700}
+    .rq-progress{display:flex;gap:6px;padding:6px;border-radius:999px;background:#f8d5e0;margin-bottom:44px}
+    .rq-seg{flex:1;height:16px;border-radius:999px;background:#eba3ba;transition:background .3s ease}
+    .rq-seg.on{background:#c9506e}
+    .rq-title{font-family:'Nunito Sans',ui-sans-serif,system-ui,sans-serif;font-weight:800;font-size:clamp(28px,8vw,36px);line-height:1.18;letter-spacing:-.02em;color:#4a1942;margin:0}
+    .rq-sub{margin:14px 0 0;font-size:18px;color:#6b5560;line-height:1.4}
+    .rq-opts{margin-top:30px;display:flex;flex-direction:column;gap:18px}
+    .rq-opt,.rq-btn,.rq-back,.rq-rate button,.rq-input{font-family:inherit}
+    .rq-opt{display:flex;align-items:center;gap:16px;width:100%;text-align:left;background:#fff;border:0;border-radius:24px;padding:18px 20px;cursor:pointer;
+      box-shadow:0 0 0 1.5px rgba(232,150,180,.6),0 10px 24px rgba(214,90,130,.16);transition:transform .15s ease,box-shadow .2s ease,background .2s ease;-webkit-tap-highlight-color:transparent}
+    .rq-opt:active{transform:scale(.985)}
+    .rq-opt.sel{background:#fdf3df;box-shadow:0 0 0 1.5px rgba(240,200,120,.9),0 10px 26px rgba(235,185,90,.35)}
+    .rq-badge{flex:none;width:54px;height:54px;border-radius:999px;background:#c9506e;color:#fff;display:flex;align-items:center;justify-content:center;font-size:24px;font-weight:600}
+    .rq-opt-text{font-size:20px;font-weight:600;line-height:1.3;color:#1f1024}
+    .rq-hint{margin:30px 0 0;text-align:center;font-size:16px;color:#2a1530}
+    .rq-back{align-self:flex-start;margin-top:18px;background:none;border:0;color:#9a7f8c;font-size:15px;cursor:pointer;padding:4px 0}
+    .rq-btn{display:block;width:100%;margin-top:22px;border:0;border-radius:999px;background:#c9506e;color:#fff;font-weight:800;font-size:19px;padding:17px;cursor:pointer;box-shadow:0 10px 24px rgba(201,80,110,.3)}
+    .rq-input{width:100%;border:0;border-radius:24px;padding:18px 22px;font-size:20px;background:#fff;color:#1f1024;outline:none;box-shadow:0 0 0 1.5px rgba(232,150,180,.6),0 10px 24px rgba(214,90,130,.16)}
+    .rq-input:focus{box-shadow:0 0 0 2.5px #c9506e,0 10px 24px rgba(214,90,130,.2)}
+    .rq-rate{display:flex;gap:12px;justify-content:center}
+    .rq-rate button{width:58px;height:58px;border-radius:999px;border:0;background:#fff;color:#4a1942;font-weight:700;font-size:21px;cursor:pointer;box-shadow:0 0 0 1.5px rgba(232,150,180,.6)}
+    .rq-rate button.sel{background:#c9506e;color:#fff}
+    .rq-status{text-align:center;margin-top:22px;font-size:17px;color:#6b5560}
+    .rq-err{color:#b91c1c}
+  </style>
+  <div class="rq-wrap">
+    <div class="rq-brand">
+      ${quiz.logo
+        ? `<img src="${e(quiz.logo)}" alt="${e(quiz.brand_name || 'Rest & Assured')}">`
+        : `<span class="rq-mark"><svg width="26" height="26" viewBox="0 0 24 24" fill="none"><path d="M16.5 14.2A6.6 6.6 0 0 1 9.8 3.6a.5.5 0 0 0-.6-.7A8.2 8.2 0 1 0 17.2 14.8a.5.5 0 0 0-.7-.6Z" fill="#c9506e"/><path d="M17.4 4.2l.7 1.7 1.7.7-1.7.7-.7 1.7-.7-1.7-1.7-.7 1.7-.7z" fill="#c9506e"/></svg></span><span class="rq-brand-name">${e(quiz.brand_name || 'Rest & Assured')}</span>`}
     </div>
+
+    <div class="rq-meta">
+      <span x-text="'Question ' + (currentIndex + 1) + ' of ' + questions.length"></span>
+      <span class="rq-time" :class="secondsLeft <= 0 ? 'rq-calm' : ''" x-text="timerLabel"></span>
+    </div>
+    <div class="rq-progress">
+      <template x-for="(pq, pi) in questions" :key="pq.id">
+        <span class="rq-seg" :class="pi <= currentIndex ? 'on' : ''"></span>
+      </template>
+    </div>
+
+    <template x-for="(q, idx) in questions" :key="q.id">
+      <div x-show="currentIndex === idx" x-cloak class="animate-fade-in-up">
+        <h2 class="rq-title" x-text="q.question_text"></h2>
+        <p x-show="q.explanation" x-text="q.explanation" class="rq-sub"></p>
+
+        <div class="rq-opts">
+          <template x-if="['single_choice','yes_no','dropdown'].includes(q.type)">
+            <div class="rq-opts" style="margin-top:0">
+              <template x-for="(opt, oi) in q.options" :key="opt.id">
+                <button type="button" @click="selectSingle(q, opt)" class="rq-opt" :class="answers[q.id] === opt.id ? 'sel' : ''">
+                  <span class="rq-badge" x-text="String.fromCharCode(65 + oi)"></span>
+                  <span class="rq-opt-text" x-text="opt.option_text"></span>
+                </button>
+              </template>
+            </div>
+          </template>
+
+          <template x-if="q.type === 'multiple_choice'">
+            <div class="rq-opts" style="margin-top:0">
+              <template x-for="(opt, oi) in q.options" :key="opt.id">
+                <button type="button" @click="toggleMulti(q, opt)" class="rq-opt" :class="(answers[q.id] || []).includes(opt.id) ? 'sel' : ''">
+                  <span class="rq-badge" x-text="String.fromCharCode(65 + oi)"></span>
+                  <span class="rq-opt-text" x-text="opt.option_text"></span>
+                </button>
+              </template>
+              <button type="button" @click="next(q)" class="rq-btn" style="margin-top:4px">Next</button>
+            </div>
+          </template>
+
+          <template x-if="q.type === 'rating'">
+            <div>
+              <div class="rq-rate">
+                <template x-for="n in 5" :key="n">
+                  <button type="button" @click="answers[q.id] = n" :class="answers[q.id] === n ? 'sel' : ''" x-text="n"></button>
+                </template>
+              </div>
+              <button type="button" @click="next(q)" class="rq-btn">Next</button>
+            </div>
+          </template>
+
+          <template x-if="['text','email','phone','number'].includes(q.type)">
+            <div>
+              <input :type="q.type === 'number' ? 'number' : (q.type === 'email' ? 'email' : 'text')" x-model="answers[q.id]" @keydown.enter.prevent="next(q)" class="rq-input">
+              <button type="button" @click="next(q)" class="rq-btn">Next</button>
+            </div>
+          </template>
+        </div>
+
+        <p class="rq-hint" x-show="['single_choice','yes_no','dropdown'].includes(q.type)">Tap one &mdash; it goes to the next question automatically</p>
+        <p class="rq-hint" x-show="q.type === 'multiple_choice'">Pick all that apply, then tap Next</p>
+        <button x-show="idx > 0" type="button" @click="currentIndex--" class="rq-back">&larr; Back</button>
+      </div>
+    </template>
+
+    <p x-show="submitting" x-cloak class="rq-status">Calculating your result...</p>
+    <p x-show="error" x-text="error" class="rq-status rq-err"></p>
   </div>
 </div>
 
@@ -1434,9 +1483,23 @@ function quizFunnel(slug){
     loading: false,
     submitting: false,
     error: '',
+    secondsLeft: 60,
+    timerId: null,
     init(){
       const saved = localStorage.getItem('attempt_' + slug);
       if (saved) this.attemptId = saved;
+    },
+    get timerLabel(){
+      if (this.secondsLeft <= 0) return 'Take your time, love';
+      return this.secondsLeft + (this.secondsLeft === 1 ? ' second left' : ' seconds left');
+    },
+    startTimer(){
+      if (this.timerId) clearInterval(this.timerId);
+      this.secondsLeft = 60;
+      this.timerId = setInterval(() => {
+        if (this.secondsLeft > 0) this.secondsLeft--;
+        else { clearInterval(this.timerId); this.timerId = null; }
+      }, 1000);
     },
     get progressPercent(){
       if (!this.questions.length) return 0;
@@ -1461,13 +1524,14 @@ function quizFunnel(slug){
         const qdata=await apiFetch('/api/quiz/'+this.slug+'/questions');
         this.questions=qdata.questions;
         this.stage='quiz';
+        this.startTimer();
       }catch(e){ this.error=e.message; }
       finally{ this.loading=false; }
     },
     selectSingle(q,opt){
       this.answers[q.id]=opt.id;
       this.save();
-      setTimeout(()=>this.next(q), 200);
+      setTimeout(()=>this.next(q), 380);
     },
     toggleMulti(q,opt){
       const list=this.answers[q.id]||[];
@@ -1488,6 +1552,7 @@ function quizFunnel(slug){
         this.save();
       } else {
         this.submitting=true;
+        if (this.timerId) { clearInterval(this.timerId); this.timerId=null; }
         try{
           const data=await apiFetch('/api/attempt/'+this.attemptId+'/submit',{method:'POST'});
           localStorage.removeItem('attempt_'+this.slug);
