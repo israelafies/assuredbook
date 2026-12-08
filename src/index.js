@@ -1818,8 +1818,8 @@ function viewOffer({ attempt, lead, offer, template, preview, pixelId, csrf }) {
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Lora:wght@600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
 <style>
-.offer{--accent:#7A1C24;--accent-dark:#5E131A;--tint:#F9ECEE;--text:#23191A;--muted:#5C4A4D;--line:#E3C9CE;
-  font-family:'Plus Jakarta Sans',Inter,system-ui,-apple-system,'Segoe UI',sans-serif;background:#FAF6F4;color:var(--text);
+.offer{--accent:#1F6FC9;--accent-dark:#1858A3;--tint:#EAF4FD;--text:#1C2733;--muted:#51606F;--line:#CFE3F6;
+  font-family:'Plus Jakarta Sans',Inter,system-ui,-apple-system,'Segoe UI',sans-serif;background:#FFFFFF;color:var(--text);
   font-size:16.5px;line-height:1.65;font-weight:400;overflow-wrap:break-word;-webkit-text-size-adjust:100%}
 .offer .wrap{max-width:680px;margin:0 auto;padding:32px 20px 56px}
 .offer p{margin:0 0 16px}
@@ -1828,15 +1828,15 @@ function viewOffer({ attempt, lead, offer, template, preview, pixelId, csrf }) {
 .offer .wrap > .big:first-child{margin-top:0}
 .offer .big p{font-family:Lora,Georgia,'Times New Roman',serif;font-size:var(--fs,25px);line-height:1.3;font-weight:700;color:var(--accent);margin:0 0 18px}
 .offer .lead p{font-size:19px;font-weight:700;color:var(--accent);margin:0 0 28px}
-.offer .box{background:var(--tint);border:1px solid #DFB8BF;border-left:3px solid var(--accent);border-radius:12px;padding:20px 22px;margin:0 0 32px;font-weight:500;font-size:16.5px}
+.offer .box{background:var(--tint);border:1px solid #BBD9F5;border-left:3px solid var(--accent);border-radius:12px;padding:20px 22px;margin:0 0 32px;font-weight:500;font-size:16.5px}
 .offer .box p{margin:0 0 13px}
 .offer .box p:last-child,.offer .panel p:last-child{margin-bottom:0}
-.offer .panel{background:#FDF9FA;border:1px solid var(--line);border-radius:12px;padding:22px;margin:0 0 36px}
+.offer .panel{background:#F8FBFF;border:1px solid var(--line);border-radius:12px;padding:22px;margin:0 0 36px}
 .offer .panel p{margin:0 0 14px}
 .offer ul{list-style:none;padding:0;margin:0 0 20px}
 .offer li{position:relative;padding-left:26px;margin:0 0 10px}
 .offer li::before{content:"";position:absolute;left:4px;top:.62em;width:9px;height:9px;border-radius:50%;background:var(--accent)}
-.offer .card{background:#fff;border:2px solid var(--accent);border-radius:14px;padding:24px 20px;margin:32px 0 0;box-shadow:0 10px 28px rgba(122,28,36,.10)}
+.offer .card{background:#fff;border:2px solid var(--accent);border-radius:14px;padding:24px 20px;margin:32px 0 0;box-shadow:0 10px 28px rgba(31,111,201,.14)}
 .offer .card .big{margin-top:0}
 .offer .card .big p{margin-bottom:4px}
 .offer .vn-title{font-weight:600;margin:0 0 6px;font-size:15px}
@@ -1920,20 +1920,20 @@ function viewPaymentStatus({ purchase, offer, whatsappNumber, pixelId, csrf }) {
   const paid = purchase.status === 'paid';
   let action = '';
   if (paid && offer.deliveryUrl) {
-    action = `<a href="${e(offer.deliveryUrl)}" rel="noopener noreferrer" class="mt-6 block rounded-xl text-white font-bold py-4" style="background:#7A1C24">Get your book</a>
+    action = `<a href="${e(offer.deliveryUrl)}" rel="noopener noreferrer" class="mt-6 block rounded-xl text-white font-bold py-4" style="background:#1F6FC9">Get your book</a>
       <p class="mt-3 text-sm text-slate-700">Save this page so you can come back to your download.</p>`;
   } else if (paid && whatsappNumber) {
     const msg = 'Hi, I have paid for ' + purchase.product_name + '. My payment reference is ' + purchase.reference;
-    action = `<a href="https://api.whatsapp.com/send?phone=${encodeURIComponent(whatsappNumber)}&text=${encodeURIComponent(msg)}" class="mt-6 block rounded-xl text-white font-bold py-4" style="background:#7A1C24">Get your book on WhatsApp</a>`;
+    action = `<a href="https://api.whatsapp.com/send?phone=${encodeURIComponent(whatsappNumber)}&text=${encodeURIComponent(msg)}" class="mt-6 block rounded-xl text-white font-bold py-4" style="background:#1F6FC9">Get your book on WhatsApp</a>`;
   } else if (paid) {
     action = `<p class="mt-4">Keep your payment reference below and send it to the seller to receive your book.</p>`;
   } else {
-    action = `<a href="" onclick="location.reload();return false" class="mt-6 block rounded-xl text-white font-bold py-4" style="background:#7A1C24">Check my payment again</a>
+    action = `<a href="" onclick="location.reload();return false" class="mt-6 block rounded-xl text-white font-bold py-4" style="background:#1F6FC9">Check my payment again</a>
       <a href="/offer/${e(purchase.attempt_id)}" class="mt-4 block underline text-slate-600">I did not pay. Take me back</a>`;
   }
 
   const body = `
-<main class="min-h-screen flex items-center justify-center px-5 py-12" style="background:#FAF6F4;color:#23191A">
+<main class="min-h-screen flex items-center justify-center px-5 py-12" style="background:#FFFFFF;color:#1C2733">
   <div class="max-w-md w-full bg-white rounded-2xl border p-7 text-center">
     <h1 class="text-2xl font-black">${paid ? 'Payment confirmed. Thank you!' : 'We have not confirmed your payment yet'}</h1>
     <p class="mt-3 text-slate-600">${paid ? e(purchase.product_name) + ' is yours.' : 'If you have been debited, wait a minute and check again. Please do not pay twice.'}</p>
@@ -2137,7 +2137,7 @@ So you watch last seen. You stare at grey ticks. You replay old conversations lo
 
 And even if something really is off, reacting out of panic rarely gets you the truth\u2014it usually leaves you more drained or pushes things to a breaking point.
 
-[text color="#7A1C24"]**If you're here, it's because you care deeply and you want to protect what matters without losing your peace.**[/text]
+[text color="accent"]**If you're here, it's because you care deeply and you want to protect what matters without losing your peace.**[/text]
 [/panel]
 
 [big]You don't need more guesswork. You need a calm way to see clearly.[/big]
@@ -2150,7 +2150,7 @@ Inside, you'll learn how to:
 - Stop checking, chasing, and over-analyzing every quiet moment
 - Approach what's happening with steady clarity instead of fear
 
-All for [text color="#7A1C24"]**{price}**[/text]\u2014less than a plate of food, for peace of mind you can use right away.
+All for [text color="accent"]**{price}**[/text]\u2014less than a plate of food, for peace of mind you can use right away.
 
 [image url="/media/8c5716c5e82bb73cb153ab18c77954fe" alt="A message from a reader"]
 
@@ -2196,7 +2196,11 @@ function youtube_id(url) {
 
 // Only colours, a size in pixels and an alignment are accepted, so typed attributes cannot inject code.
 function style_attr(tag, attrs, defaultAlign) {
-  const colour = v => /^(#[0-9a-f]{3,8}|[a-z]{3,20})$/i.test(String(v || '').trim()) ? String(v).trim() : '';
+  const colour = v => {
+    const c = String(v || '').trim();
+    if (c.toLowerCase() === 'accent') return 'var(--accent)';
+    return /^(#[0-9a-f]{3,8}|[a-z]{3,20})$/i.test(c) ? c : '';
+  };
   const out = [];
   if (colour(attrs.color)) out.push('color:' + colour(attrs.color));
   if (colour(attrs.bg)) out.push('background:' + colour(attrs.bg));
