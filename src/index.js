@@ -1711,52 +1711,98 @@ async function confirm_purchase(env, reference) {
   return purchase;
 }
 
-// Original wording for each pattern. Edit live pages at /admin/offer instead.
-const OFFER_COPY = {
+// What changes from one pattern to the next: the opening line and the first line of the "validation" box.
+// Everything else on the page is the same. Edit live pages at /admin/offer instead.
+const OFFER_INTRO = {
   past_hurt: {
-    opening: "I understand you've been betrayed before, and you're seeing something that looks like the pattern is repeating itself.",
-    wont: "I won't tell you to just trust.",
-    worries: ["Because what if he's actually drifting away?", "What if he's actually losing interest?", "What if he's actually cheating on you?"],
-    twist: "What if he's innocent?",
-    cost: "You might be sending an innocent man away with your anxiety\u2026",
+    opening: "I know you've been hurt before\u2014and right now your mind is telling you the same story is starting again.",
+    validate: "When you've been burned in the past, a slow reply or a quiet mood doesn't feel small\u2014it feels like danger.",
   },
   fear_filling_gaps: {
-    opening: "I understand how it feels when he goes quiet or something doesn't add up, and your mind starts filling in the blanks before you know the facts.",
-    wont: "I won't tell you to just stop overthinking.",
-    worries: ["Because what if that silence actually means something?", "What if he's actually pulling away?", "What if there's actually someone else?"],
-    twist: "What if there's a simple explanation?",
-    cost: "You might be punishing him for a story your fear wrote\u2026",
+    opening: "I understand how exhausting it is when a late reply or a quiet chat makes your mind write the worst story before you even know the truth.",
+    validate: "When your mind fills the silence with the worst story, a slow reply or a quiet mood doesn't feel small\u2014it feels like danger.",
   },
   reassurance_loop: {
-    opening: "I understand how it feels to need to hear that you two are okay, feel better for a moment, and then need to hear it again.",
-    wont: "I won't tell you to just stop asking.",
-    worries: ["Because what if his answers have actually changed?", "What if he's actually getting tired of you?", "What if he actually doesn't feel the same anymore?"],
-    twist: "What if he still means every word?",
-    cost: "The constant need to be sure might be wearing out the very love you're trying to protect\u2026",
+    opening: "I understand how tiring it is to check his last seen, ask \"are we okay?\", feel calm for a little while, and then feel that same heavy ache come right back.",
+    validate: "When you keep needing to hear that you two are okay, a slow reply or a quiet mood doesn't feel small\u2014it feels like danger.",
   },
   current_concerns: {
-    opening: "I understand you keep noticing things in your relationship that don't sit right with you, and they're hard to ignore.",
-    wont: "I won't tell you it's all in your head.",
-    worries: ["Because what if what you're noticing is real?", "What if he's actually drifting away?", "What if he's actually hiding something?"],
-    twist: "But what if there's more to it than what you can see?",
-    cost: "Accusing him too early could push him into defence, and staying silent could leave you stuck without answers\u2026",
-    choice: "You don't have to choose between ignoring what you've noticed and accusing him before you're clear.",
+    opening: "I understand how confusing it feels when things between you two have shifted\u2014and you don't know if you're overthinking or seeing real signs.",
+    validate: "When something between you has genuinely changed, a slow reply or a quiet mood doesn't feel small\u2014it feels like it might mean something.",
   },
   mixed: {
-    opening: "your answers show more than one thing happening at once, and I understand how confusing it is when you can't tell which feeling to believe.",
-    wont: "I won't tell you to just trust.",
-    worries: ["Because what if your feeling is actually right?", "What if he's actually drifting away?", "What if he's actually losing interest?"],
-    twist: "What if he's innocent?",
-    cost: "When different worries feed each other, it gets harder to see him clearly\u2026",
+    opening: "your answers show more than one thing happening at once, and I know how confusing that feels.",
+    validate: "When different worries feed each other, a slow reply or a quiet mood doesn't feel small\u2014it feels like danger.",
   },
   general: {
     opening: "I understand something in your relationship made you stop and look for answers.",
-    wont: "I won't tell you to just trust.",
-    worries: ["Because what if something has actually changed?", "What if he's actually drifting away?", "What if he's actually losing interest?"],
-    twist: "What if he's innocent?",
-    cost: "Acting before you're clear could hurt something worth keeping\u2026",
+    validate: "When something feels off in your relationship, a slow reply or a quiet mood doesn't feel small\u2014it feels like danger.",
   },
 };
+
+// WhatsApp-style voice note player. Runs on the offer page for every [audio] shortcode.
+const VOICE_JS = `(function(){
+  var SPEEDS=[1,1.5,2];
+  var boxes=document.querySelectorAll('.voice');
+  var players=[];
+  function fmt(t){t=Math.max(0,Math.floor(t||0));var m=Math.floor(t/60),s=t%60;return m+':'+(s<10?'0':'')+s;}
+  boxes.forEach(function(box){
+    var audio=box.querySelector('audio'),play=box.querySelector('.vn-play'),wave=box.querySelector('.vn-wave'),
+        time=box.querySelector('.vn-time'),speed=box.querySelector('.vn-speed');
+    var src=audio.getAttribute('src')||'',seed=0,i;
+    for(i=0;i<src.length;i++){seed=(seed*31+src.charCodeAt(i))>>>0;}
+    function rnd(){seed=(seed*1664525+1013904223)>>>0;return seed/4294967296;}
+    var N=36,bars=[];
+    for(i=0;i<N;i++){
+      var b=document.createElement('i');
+      var h=0.22+0.78*Math.abs(Math.sin(i*0.65+rnd()*2.2))*(0.45+rnd()*0.55);
+      b.style.height=Math.round(h*100)+'%';
+      wave.appendChild(b);bars.push(b);
+    }
+    var idx=0,ready=false;
+    function duration(){return isFinite(audio.duration)&&audio.duration>0?audio.duration:0;}
+    function paint(){
+      var d=duration(),r=d?audio.currentTime/d:0;
+      for(var k=0;k<N;k++){bars[k].className=(k<Math.round(r*N))?'on':'';}
+      time.textContent=(audio.currentTime>0.05&&!audio.ended)?fmt(audio.currentTime):(d?fmt(d):'0:00');
+    }
+    function setRate(){audio.playbackRate=SPEEDS[idx];audio.defaultPlaybackRate=SPEEDS[idx];}
+    play.addEventListener('click',function(){
+      if(audio.paused){var p=audio.play();if(p&&p.catch){p.catch(function(){time.textContent='Cannot play';});}}
+      else{audio.pause();}
+    });
+    speed.addEventListener('click',function(){
+      idx=(idx+1)%SPEEDS.length;setRate();
+      speed.textContent=(SPEEDS[idx]===1?'1':String(SPEEDS[idx]))+'x';
+    });
+    audio.addEventListener('play',function(){
+      setRate();box.classList.add('playing');box.classList.add('started');play.setAttribute('aria-label','Pause voice note');
+      players.forEach(function(o){if(o!==audio){o.pause();}});
+    });
+    audio.addEventListener('pause',function(){box.classList.remove('playing');play.setAttribute('aria-label','Play voice note');});
+    audio.addEventListener('ended',function(){
+      box.classList.remove('playing');box.classList.remove('started');
+      audio.currentTime=0;paint();
+    });
+    audio.addEventListener('timeupdate',paint);
+    audio.addEventListener('loadedmetadata',paint);
+    audio.addEventListener('durationchange',paint);
+    audio.addEventListener('error',function(){time.textContent='Cannot play';});
+    var down=false;
+    function seek(ev){
+      var d=duration();if(!d){return;}
+      var rect=wave.getBoundingClientRect();
+      var x=Math.min(Math.max((ev.clientX-rect.left)/rect.width,0),1);
+      audio.currentTime=x*d;box.classList.add('started');paint();
+    }
+    wave.addEventListener('pointerdown',function(ev){down=true;try{wave.setPointerCapture(ev.pointerId);}catch(e){}seek(ev);});
+    wave.addEventListener('pointermove',function(ev){if(down){seek(ev);}});
+    wave.addEventListener('pointerup',function(){down=false;});
+    wave.addEventListener('pointercancel',function(){down=false;});
+    players.push(audio);
+    paint();
+  });
+})();`;
 
 function viewOffer({ attempt, lead, offer, template, preview, pixelId, csrf }) {
   const name = String((lead && lead.first_name) || '').trim() || 'love';
@@ -1768,23 +1814,67 @@ function viewOffer({ attempt, lead, offer, template, preview, pixelId, csrf }) {
   });
 
   const body = `
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Lora:wght@600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
 <style>
-.offer{font-family:Georgia,'Times New Roman',serif;background:#fff;color:#000;font-size:1.125rem;line-height:1.75;overflow-wrap:break-word}
-.offer p{margin:0 0 1.15rem}
-.offer .big p{font-size:var(--fs,1.5rem);line-height:1.4;font-weight:700;color:#000}
-.offer .box{background:#dbeefd;border-radius:14px;padding:.9rem 1.1rem;font-style:italic;margin:0 0 1.25rem}
-.offer .box p{margin:.35rem 0}
-.offer .card{background:#eaf6fe;border-radius:16px;padding:1.5rem;margin:2rem 0}
-.offer .media{display:block;width:100%;max-width:100%;border-radius:12px;margin:0 0 1.25rem}
-.offer .buy{display:block;width:100%;background:#add8f7;color:#000;font-weight:700;border:0;border-radius:14px;padding:1rem;font-size:1.15rem;text-align:center;text-decoration:none}
+.offer{--accent:#7A1C24;--accent-dark:#5E131A;--tint:#F9ECEE;--text:#23191A;--muted:#5C4A4D;--line:#E3C9CE;
+  font-family:'Plus Jakarta Sans',Inter,system-ui,-apple-system,'Segoe UI',sans-serif;background:#FAF6F4;color:var(--text);
+  font-size:16.5px;line-height:1.65;font-weight:400;overflow-wrap:break-word;-webkit-text-size-adjust:100%}
+.offer .wrap{max-width:680px;margin:0 auto;padding:32px 20px 56px}
+.offer p{margin:0 0 16px}
+.offer strong{font-weight:600}
+.offer .big{margin:32px 0 0}
+.offer .wrap > .big:first-child{margin-top:0}
+.offer .big p{font-family:Lora,Georgia,'Times New Roman',serif;font-size:var(--fs,25px);line-height:1.3;font-weight:700;color:var(--accent);margin:0 0 18px}
+.offer .lead p{font-size:19px;font-weight:700;color:var(--accent);margin:0 0 28px}
+.offer .box{background:var(--tint);border:1px solid #DFB8BF;border-left:3px solid var(--accent);border-radius:12px;padding:20px 22px;margin:0 0 32px;font-weight:500;font-size:16.5px}
+.offer .box p{margin:0 0 13px}
+.offer .box p:last-child,.offer .panel p:last-child{margin-bottom:0}
+.offer .panel{background:#FDF9FA;border:1px solid var(--line);border-radius:12px;padding:22px;margin:0 0 36px}
+.offer .panel p{margin:0 0 14px}
+.offer ul{list-style:none;padding:0;margin:0 0 20px}
+.offer li{position:relative;padding-left:26px;margin:0 0 10px}
+.offer li::before{content:"";position:absolute;left:4px;top:.62em;width:9px;height:9px;border-radius:50%;background:var(--accent)}
+.offer .card{background:#fff;border:2px solid var(--accent);border-radius:14px;padding:24px 20px;margin:32px 0 0;box-shadow:0 10px 28px rgba(122,28,36,.10)}
+.offer .card .big{margin-top:0}
+.offer .card .big p{margin-bottom:4px}
+.offer .vn-title{font-weight:600;margin:0 0 6px;font-size:15px}
+.offer .voice{display:flex;align-items:center;gap:10px;background:#005C4B;color:#fff;border-radius:14px;padding:10px 16px 10px 10px;margin:0 0 16px;max-width:100%}
+.offer .vn-avatar{width:48px;height:48px;border-radius:50%;object-fit:cover;flex:none;background:#2f7d6d;display:flex;align-items:center;justify-content:center;color:rgba(255,255,255,.85)}
+.offer .vn-speed{display:none;flex:none;min-width:48px;height:34px;padding:0 10px;border-radius:999px;border:0;background:rgba(255,255,255,.22);color:#fff;font:600 13px/1 inherit;font-family:inherit;cursor:pointer}
+.offer .voice.started .vn-speed{display:block}
+.offer .voice.started .vn-avatar{display:none}
+.offer .vn-play{flex:none;width:38px;height:38px;border:0;background:none;color:rgba(255,255,255,.92);padding:0;cursor:pointer;display:flex;align-items:center;justify-content:center}
+.offer .vn-play svg{width:30px;height:30px;fill:currentColor}
+.offer .vn-play .ic-pause{display:none}
+.offer .voice.playing .vn-play .ic-play{display:none}
+.offer .voice.playing .vn-play .ic-pause{display:block}
+.offer .vn-body{flex:1;min-width:0}
+.offer .vn-wave{display:flex;align-items:center;gap:2px;height:32px;cursor:pointer;touch-action:pan-y;user-select:none;-webkit-user-select:none}
+.offer .vn-wave i{flex:1;min-width:2px;max-width:5px;background:rgba(255,255,255,.4);border-radius:2px;display:block}
+.offer .vn-wave i.on{background:#fff}
+.offer .vn-time{font-size:12px;line-height:1.2;color:rgba(255,255,255,.78);display:block;margin-top:2px;font-variant-numeric:tabular-nums}
+.offer .media{display:block;width:100%;height:auto;max-width:100%;border:1px solid var(--line);border-radius:12px;margin:0 0 16px}
+.offer label{color:var(--text)}
+.offer .field{box-sizing:border-box;width:100%;border:1px solid var(--line);background:#fff;border-radius:10px;padding:12px;margin-bottom:14px;font-size:16px;color:var(--text)}
+.offer .buy{box-sizing:border-box;display:flex;align-items:center;justify-content:center;width:100%;min-height:52px;background:var(--accent);color:#fff;font-weight:600;font-size:16.5px;border:0;border-radius:10px;padding:14px;text-align:center;text-decoration:none;cursor:pointer;font-family:inherit}
+.offer .buy:hover,.offer .buy:active{background:var(--accent-dark)}
 .offer .buy:disabled{opacity:.6}
+@media (min-width:640px){
+  .offer{font-size:17.5px}
+  .offer .wrap{padding:48px 32px 72px}
+  .offer .big p{font-size:var(--fs,32px)}
+  .offer .lead p{font-size:20px}
+  .offer .card .big p{font-size:var(--fs,22px)}
+}
 </style>
-<main class="offer min-h-screen px-5 py-10">
-  <div class="max-w-xl mx-auto">
+<main class="offer min-h-screen">
+  <div class="wrap">
     ${content}
-    
   </div>
 </main>
+<script>${VOICE_JS}</script>
 <script>
 (function(){
   var ATTEMPT_ID = ${JSON.stringify(attempt.attempt_id)};
@@ -1830,20 +1920,20 @@ function viewPaymentStatus({ purchase, offer, whatsappNumber, pixelId, csrf }) {
   const paid = purchase.status === 'paid';
   let action = '';
   if (paid && offer.deliveryUrl) {
-    action = `<a href="${e(offer.deliveryUrl)}" rel="noopener noreferrer" class="mt-6 block rounded-xl text-black font-bold py-4" style="background:#add8f7">Get your book</a>
+    action = `<a href="${e(offer.deliveryUrl)}" rel="noopener noreferrer" class="mt-6 block rounded-xl text-white font-bold py-4" style="background:#7A1C24">Get your book</a>
       <p class="mt-3 text-sm text-slate-700">Save this page so you can come back to your download.</p>`;
   } else if (paid && whatsappNumber) {
     const msg = 'Hi, I have paid for ' + purchase.product_name + '. My payment reference is ' + purchase.reference;
-    action = `<a href="https://api.whatsapp.com/send?phone=${encodeURIComponent(whatsappNumber)}&text=${encodeURIComponent(msg)}" class="mt-6 block rounded-xl text-black font-bold py-4" style="background:#add8f7">Get your book on WhatsApp</a>`;
+    action = `<a href="https://api.whatsapp.com/send?phone=${encodeURIComponent(whatsappNumber)}&text=${encodeURIComponent(msg)}" class="mt-6 block rounded-xl text-white font-bold py-4" style="background:#7A1C24">Get your book on WhatsApp</a>`;
   } else if (paid) {
     action = `<p class="mt-4">Keep your payment reference below and send it to the seller to receive your book.</p>`;
   } else {
-    action = `<a href="" onclick="location.reload();return false" class="mt-6 block rounded-xl text-black font-bold py-4" style="background:#add8f7">Check my payment again</a>
+    action = `<a href="" onclick="location.reload();return false" class="mt-6 block rounded-xl text-white font-bold py-4" style="background:#7A1C24">Check my payment again</a>
       <a href="/offer/${e(purchase.attempt_id)}" class="mt-4 block underline text-slate-600">I did not pay. Take me back</a>`;
   }
 
   const body = `
-<main class="min-h-screen flex items-center justify-center px-5 py-12 bg-white text-black">
+<main class="min-h-screen flex items-center justify-center px-5 py-12" style="background:#FAF6F4;color:#23191A">
   <div class="max-w-md w-full bg-white rounded-2xl border p-7 text-center">
     <h1 class="text-2xl font-black">${paid ? 'Payment confirmed. Thank you!' : 'We have not confirmed your payment yet'}</h1>
     <p class="mt-3 text-slate-600">${paid ? e(purchase.product_name) + ' is yours.' : 'If you have been debited, wait a minute and check again. Please do not pay twice.'}</p>
@@ -2023,37 +2113,53 @@ const OFFER_PAGES = {
 const OFFER_PAGE_MAX = 30000;
 
 function default_offer_template(key) {
-  const c = OFFER_COPY[key];
-  return `[big]Hi {name}, ${c.opening}[/big]
+  const c = OFFER_INTRO[key];
+  return `[big]Hi {name}\u{1F497}, ${c.opening}[/big]
 
-Let me tell you what I won't tell you to do.
-
-[big]${c.wont}[/big]
+[lead]I'm not going to sit here and tell you to just trust him blindly.[/lead]
 
 [box]
-${c.worries.join('\n\n')}
+What if he really is pulling away?
+
+What if his interest is fading?
+
+What if there's someone else?
 [/box]
 
-But then…
+Pause for a second and ask yourself the other question:
 
-[big]${c.twist}[/big]
+[big]What if he's not doing half the things your anxiety is accusing him of?[/big]
 
-${c.cost}
+[panel]
+${c.validate}
 
-Love, you're not alone, and several girls who have passed through this have one thing in common.
+So you watch last seen. You stare at grey ticks. You replay old conversations looking for proof.
 
-**They love deeply and are willing to protect what they actually love.**
+And even if something really is off, reacting out of panic rarely gets you the truth\u2014it usually leaves you more drained or pushes things to a breaking point.
 
-[big]But you're not going about gaining clarity the right way…[/big]
+[text color="#7A1C24"]**If you're here, it's because you care deeply and you want to protect what matters without losing your peace.**[/text]
+[/panel]
 
-[button]Show me a better way[/button]
+[big]You don't need more guesswork. You need a calm way to see clearly.[/big]
+
+That's why I wrote this guide for the woman who feels something isn't sitting right, yet doesn't know how to bring it up or read the signs without spiraling or starting a fight.
+
+Inside, you'll learn how to:
+
+- Separate real warning signs from anxiety-driven overthinking
+- Stop checking, chasing, and over-analyzing every quiet moment
+- Approach what's happening with steady clarity instead of fear
+
+All for [text color="#7A1C24"]**{price}**[/text]\u2014less than a plate of food, for peace of mind you can use right away.
+
+[image url="/media/8c5716c5e82bb73cb153ab18c77954fe" alt="A message from a reader"]
+
+[image url="/media/59a09a0726c0379783c8da9c8d6bca6e" alt="A message from a reader"]
 
 [card]
-[big]{product}[/big]
+[big size="21"]{product}[/big]
 
-A self-help book for the moments when fear takes over your relationship. Inside is **The Trust Engine** framework and a **30-day practice plan**.
-
-${c.choice || "You don't have to choose between blindly trusting him and pushing him away."}
+{price} \u00B7 Instant access
 
 [checkout button="Yes, I want clarity"]
 [/card]`;
@@ -2103,14 +2209,13 @@ function style_attr(tag, attrs, defaultAlign) {
 
 function checkout_block(vars, label, styleAttrs) {
   return `<div id="get-it">
-    <p class="text-center" style="margin-bottom:.75rem"><span style="font-size:2.25rem;font-weight:700;color:#000">${e(vars.price)}</span></p>
     <form id="checkout-form" novalidate>
-      <label for="buyer-email" class="block text-base font-bold mb-1">Your email (for your payment receipt)</label>
-      <input id="buyer-email" type="email" required autocomplete="email" inputmode="email" value="${e(vars.email)}" class="w-full rounded-xl border border-slate-300 bg-white p-3 mb-3 text-base">
+      <label for="buyer-email" class="block font-semibold mb-1" style="font-size:15px">Your email (for your payment receipt)</label>
+      <input id="buyer-email" type="email" required autocomplete="email" inputmode="email" value="${e(vars.email)}" class="field">
       <button id="buy-button" type="submit" class="buy"${styleAttrs || ''}>${e(label || 'Yes, I want clarity')} &middot; ${e(vars.price)}</button>
       <p id="checkout-error" role="alert" class="text-base text-red-700 mt-3" style="display:none"></p>
     </form>
-    <p class="text-sm text-center text-slate-700 mt-3" style="margin-bottom:0">Secure payment with Paystack</p>
+    <p class="text-center mt-3" style="margin-bottom:0;font-size:13.5px;line-height:1.45;color:var(--muted)">Secure payment with Paystack</p>
   </div>`;
 }
 
@@ -2119,6 +2224,8 @@ function render_offer_template(template, vars) {
   const wrappers = {
     big: [s => `<div class="big"${s}>`, '</div>'],
     box: [s => `<div class="box"${s}>`, '</div>'],
+    panel: [s => `<div class="panel"${s}>`, '</div>'],
+    lead: [s => `<div class="lead"${s}>`, '</div>'],
     card: [s => `<div class="card"${s}>`, '</div>'],
     center: [s => `<div${s}>`, '</div>'],
     button: [s => `<a href="#get-it" class="buy mb-5"${s}>`, '</a>'],
@@ -2131,14 +2238,20 @@ function render_offer_template(template, vars) {
   const textBlock = (text, inButton) => {
     if (inButton) return fill(e(text.trim()));
     return text.split(/\n\s*\n/).map(t => t.trim()).filter(Boolean)
-      .map(t => '<p>' + fill(e(t)).replace(/\n/g, '<br>') + '</p>').join('');
+      .map(t => {
+        const lines = t.split('\n');
+        if (lines.every(l => /^-\s+\S/.test(l))) {
+          return '<ul>' + lines.map(l => '<li>' + fill(e(l.replace(/^-\s+/, ''))) + '</li>').join('') + '</ul>';
+        }
+        return '<p>' + fill(e(t)).replace(/\n/g, '<br>') + '</p>';
+      }).join('');
   };
 
   let html = '', buffer = '', hasCheckout = false;
   const open = [];
   const flush = () => { html += textBlock(buffer, open[open.length - 1] === 'button'); buffer = ''; };
   const parts = String(template).replace(/\r\n?/g, '\n')
-    .split(/(\[\/?(?:big|box|card|center|button|image|audio|youtube|checkout)(?![a-z])[^\]\n]*\])/i);
+    .split(/(\[\/?(?:big|box|panel|lead|card|center|button|image|audio|youtube|checkout)(?![a-z])[^\]\n]*\])/i);
 
   for (let i = 0; i < parts.length; i++) {
     if (i % 2 === 0) { buffer += parts[i]; continue; }
@@ -2156,8 +2269,15 @@ function render_offer_template(template, vars) {
       if (tag === 'image' && url) {
         html += `<img src="${e(url)}" alt="${e(attrs.alt || '')}" loading="lazy" class="media">`;
       } else if (tag === 'audio' && url) {
-        html += (attrs.title ? `<p><strong>${e(attrs.title)}</strong></p>` : '') +
-          `<audio controls preload="metadata" src="${e(url)}" class="media"></audio>`;
+        const photo = safe_media_url(attrs.photo);
+        const mic = '<svg viewBox="0 0 24 24" width="26" height="26" fill="currentColor" aria-hidden="true"><path d="M12 14a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v5a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-3.08A7 7 0 0 0 19 11h-2z"/></svg>';
+        html += (attrs.title ? `<p class="vn-title">${e(attrs.title)}</p>` : '') +
+          `<div class="voice"${style_attr('audio', attrs, '')}><audio preload="metadata" src="${e(url)}"></audio>` +
+          (photo ? `<img class="vn-avatar" src="${e(photo)}" alt="">` : `<span class="vn-avatar" aria-hidden="true">${mic}</span>`) +
+          `<button type="button" class="vn-speed" aria-label="Playback speed">1x</button>` +
+          `<button type="button" class="vn-play" aria-label="Play voice note"><svg class="ic-play" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg><svg class="ic-pause" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5h4v14H6zm8 0h4v14h-4z"/></svg></button>` +
+          `<div class="vn-body"><div class="vn-wave" role="slider" aria-label="Seek"></div><span class="vn-time">0:00</span></div></div>` +
+          `<noscript><audio controls src="${e(url)}" class="media"></audio></noscript>`;
       } else if (tag === 'youtube' && youtube_id(attrs.url)) {
         html += `<iframe src="https://www.youtube-nocookie.com/embed/${youtube_id(attrs.url)}" title="Video" class="media" style="aspect-ratio:16/9;border:0" allow="encrypted-media; picture-in-picture" allowfullscreen loading="lazy"></iframe>`;
       } else if (tag === 'checkout' && !hasCheckout) {
@@ -2283,13 +2403,16 @@ function viewAdminOfferEditor(csrf, currentUser, pages) {
   <div class="bg-white rounded-2xl border p-4 text-sm space-y-2">
     <p class="font-semibold">Shortcodes</p>
     <p><code>[big]...[/big]</code> large heading text</p>
-    <p><code>[box]...[/box]</code> light blue box</p>
-    <p><code>[card]...[/card]</code> pale blue section</p>
+    <p><code>[box]...[/box]</code> rose box with a line on the left (good for the "what if" questions)</p>
+    <p><code>[card]...[/card]</code> white offer card with a crimson border (put the payment inside it)</p>
+    <p><code>[panel]...[/panel]</code> soft white box for a few caring paragraphs</p>
+    <p><code>[lead]...[/lead]</code> one bold line in the accent colour</p>
+    <p><code>- First point</code> on its own lines (with an empty line before the list) makes a bullet list</p>
     <p><code>[center]...[/center]</code> centred section</p>
     <p><code>[button]Words[/button]</code> button that jumps down to payment</p>
     <p><code>[checkout button="Words"]</code> price, email and pay button (once per page; added at the bottom if you remove it)</p>
     <p><code>[image url="..." alt="..."]</code> picture</p>
-    <p><code>[audio url="..." title="..."]</code> audio player</p>
+    <p><code>[audio url="..." title="..." photo="..."]</code> WhatsApp-style voice note with play, a waveform she can tap, and a 1x / 1.5x / 2x speed button. <code>photo</code> is an optional round picture (your photo link) and <code>bg</code> changes the bubble colour.</p>
     <p><code>[youtube url="..."]</code> YouTube video</p>
     <p><code>[text color="#1e6fd9" size="22"]words[/text]</code> colour or size for words inside a paragraph</p>
     <p class="font-semibold pt-2">Options you can add inside any opening shortcode</p>
@@ -2308,12 +2431,15 @@ function offerEditor(){
     uploading: false,
     snippets: [
       {label:'Heading', code:'[big]Your heading[/big]'},
-      {label:'Blue box', code:'[box]\\nYour words\\n[/box]'},
-      {label:'Section', code:'[card]\\nYour words\\n[/card]'},
+      {label:'Box', code:'[box]\\nYour words\\n[/box]'},
+      {label:'Panel', code:'[panel]\\nYour words\\n[/panel]'},
+      {label:'Bold line', code:'[lead]Your line[/lead]'},
+      {label:'Bullet list', code:'- First point\\n- Second point\\n- Third point'},
+      {label:'Offer card', code:'[card]\\nYour words\\n[/card]'},
       {label:'Button', code:'[button]Show me a better way[/button]'},
       {label:'Payment', code:'[checkout button="Yes, I want clarity"]'},
       {label:'Image link', code:'[image url="https://" alt=""]'},
-      {label:'Audio link', code:'[audio url="https://" title="Listen"]'},
+      {label:'Voice note', code:'[audio url="https://" title="Listen to this"]'},
       {label:'YouTube', code:'[youtube url="https://"]'},
       {label:'Coloured words', code:'[text color="#1e6fd9"]words[/text]'},
       {label:'Name', code:'{name}'}
