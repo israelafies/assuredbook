@@ -1,0 +1,290 @@
+[
+  {
+    "question": "Have you ever experienced infidelity, dishonesty or betrayal in a romantic relationship?",
+    "options": [
+      {
+        "text": "Yes. Someone I trusted deeply betrayed me.",
+        "category_weights": {
+          "unhealed_betrayal": 3
+        }
+      },
+      {
+        "text": "Yes. I experienced dishonesty or broken trust, even if it wasn't infidelity.",
+        "category_weights": {
+          "unhealed_betrayal": 2
+        }
+      },
+      {
+        "text": "I've been hurt in other ways that made trusting people difficult.",
+        "category_weights": {
+          "unhealed_betrayal": 1
+        }
+      },
+      {
+        "text": "No. I don't think I've experienced anything like this.",
+        "category_weights": {}
+      }
+    ]
+  },
+  {
+    "question": "When you think about what happened in the past, how does it affect you today?",
+    "options": [
+      {
+        "text": "It still hurts, even though I rarely talk about it.",
+        "category_weights": {
+          "unhealed_betrayal": 3
+        }
+      },
+      {
+        "text": "I sometimes feel afraid that another person will do the same thing.",
+        "category_weights": {
+          "unhealed_betrayal": 2
+        }
+      },
+      {
+        "text": "I don't think about it much until something happens in my current relationship.",
+        "category_weights": {
+          "unhealed_betrayal": 1
+        }
+      },
+      {
+        "text": "I genuinely feel I've moved on from it.",
+        "category_weights": {}
+      }
+    ]
+  },
+  {
+    "question": "When your current partner behaves differently or does something you don't understand, what is your first reaction?",
+    "options": [
+      {
+        "text": "I immediately wonder whether he's hiding something.",
+        "category_weights": {
+          "constant_watchfulness": 2,
+          "fear_repeating": 1
+        }
+      },
+      {
+        "text": "I worry that I'm about to experience the same betrayal again.",
+        "category_weights": {
+          "fear_repeating": 3
+        }
+      },
+      {
+        "text": "I start looking for other signs or changes in his behaviour.",
+        "category_weights": {
+          "constant_watchfulness": 3
+        }
+      },
+      {
+        "text": "I consider what happened and try to understand the situation before concluding anything.",
+        "category_weights": {}
+      }
+    ]
+  },
+  {
+    "question": "Which thought feels most familiar when you become uncertain about your partner?",
+    "options": [
+      {
+        "text": "\"What if he's doing the same thing my ex did?\"",
+        "category_weights": {
+          "fear_repeating": 3,
+          "unhealed_betrayal": 1
+        }
+      },
+      {
+        "text": "\"What if I'm trusting someone who will eventually hurt me?\"",
+        "category_weights": {
+          "fear_repeating": 3
+        }
+      },
+      {
+        "text": "\"I need to be careful so I don't miss the warning signs.\"",
+        "category_weights": {
+          "constant_watchfulness": 2
+        }
+      },
+      {
+        "text": "\"I don't want my past to determine what I believe about him.\"",
+        "category_weights": {}
+      }
+    ]
+  },
+  {
+    "question": "When you become uncomfortable about something your partner does, what do you tend to do?",
+    "options": [
+      {
+        "text": "Recheck his online activity, messages or last seen.",
+        "category_weights": {
+          "constant_watchfulness": 3
+        }
+      },
+      {
+        "text": "Pay close attention to small changes in his behaviour.",
+        "category_weights": {
+          "constant_watchfulness": 2
+        }
+      },
+      {
+        "text": "Replay conversations and look for things that don't add up.",
+        "category_weights": {
+          "constant_watchfulness": 3
+        }
+      },
+      {
+        "text": "I usually address what concerns me directly rather than monitor him.",
+        "category_weights": {}
+      }
+    ]
+  },
+  {
+    "question": "When your partner explains something or reassures you, what usually happens afterwards?",
+    "options": [
+      {
+        "text": "I feel better briefly, but the worry comes back.",
+        "category_weights": {
+          "reassurance_struggle": 3
+        }
+      },
+      {
+        "text": "I struggle to believe him, even when he sounds convincing.",
+        "category_weights": {
+          "reassurance_struggle": 3
+        }
+      },
+      {
+        "text": "I need his actions to remain consistent before I feel secure.",
+        "category_weights": {
+          "reassurance_struggle": 1,
+          "present_concern": 1
+        }
+      },
+      {
+        "text": "His explanation usually helps me settle the concern.",
+        "category_weights": {}
+      }
+    ]
+  },
+  {
+    "question": "Which experience is most difficult for you?",
+    "options": [
+      {
+        "text": "Remembering how deeply someone hurt me.",
+        "category_weights": {
+          "unhealed_betrayal": 3
+        }
+      },
+      {
+        "text": "Imagining that the same thing could happen again.",
+        "category_weights": {
+          "fear_repeating": 3
+        }
+      },
+      {
+        "text": "Feeling like I must always be alert to avoid being deceived.",
+        "category_weights": {
+          "constant_watchfulness": 3
+        }
+      },
+      {
+        "text": "Finding it difficult to feel secure, even after reassurance.",
+        "category_weights": {
+          "reassurance_struggle": 3
+        }
+      }
+    ]
+  },
+  {
+    "question": "Has your current partner done anything specific that has affected your ability to trust him?",
+    "options": [
+      {
+        "text": "Yes. I've discovered dishonesty or lies.",
+        "category_weights": {
+          "present_concern": 4,
+          "concern_flag": 1
+        }
+      },
+      {
+        "text": "Yes. There have been repeated inconsistencies or broken promises.",
+        "category_weights": {
+          "present_concern": 4,
+          "concern_flag": 1
+        }
+      },
+      {
+        "text": "Something about his behaviour has changed, but I don't fully understand why.",
+        "category_weights": {
+          "present_concern": 2
+        }
+      },
+      {
+        "text": "No specific incident. My fear is more about what might happen.",
+        "category_weights": {}
+      }
+    ]
+  },
+  {
+    "question": "When you notice something that makes you uncomfortable, what usually happens?",
+    "options": [
+      {
+        "text": "I keep questioning him because I don't feel I've received the full truth.",
+        "category_weights": {
+          "present_concern": 2,
+          "constant_watchfulness": 1
+        }
+      },
+      {
+        "text": "I become worried and find it difficult to concentrate on anything else.",
+        "category_weights": {
+          "constant_watchfulness": 2
+        }
+      },
+      {
+        "text": "I investigate, check or look for more information before I can relax.",
+        "category_weights": {
+          "constant_watchfulness": 3
+        }
+      },
+      {
+        "text": "I try to discuss the specific behaviour and understand what's happening.",
+        "category_weights": {
+          "present_concern": 3
+        }
+      }
+    ]
+  },
+  {
+    "question": "If you could change one thing about how you experience trust in your relationship, what would it be?",
+    "options": [
+      {
+        "text": "I want the pain of what happened before to stop affecting me.",
+        "category_weights": {
+          "unhealed_betrayal": 2
+        }
+      },
+      {
+        "text": "I want to stop expecting that every relationship will end in betrayal.",
+        "category_weights": {
+          "fear_repeating": 2
+        }
+      },
+      {
+        "text": "I want to stop constantly looking for signs that something is wrong.",
+        "category_weights": {
+          "constant_watchfulness": 2
+        }
+      },
+      {
+        "text": "I want to feel secure without needing repeated reassurance.",
+        "category_weights": {
+          "reassurance_struggle": 3
+        }
+      },
+      {
+        "text": "I want to know how to recognise genuine warning signs without confusing them with fear.",
+        "category_weights": {
+          "present_concern": 3
+        }
+      }
+    ]
+  }
+]
