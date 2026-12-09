@@ -11,7 +11,8 @@ Point your Facebook ad at that link. The old quiz is untouched.
 (The same questions are in `betrayal-quiz-questions.json` for reading.)
 
 ## 3. Gemini
-Admin > Settings > "AI result pages (Gemini)": paste your Gemini API key (Google AI Studio), Save, then tap "Test Gemini".
+Admin > Settings > "AI result pages (Gemini)": paste your Gemini API key (Google AI Studio; new keys start with `AQ.`, older ones with `AIza`), Save, then tap "Test Gemini".
+If Test Gemini says 401, create a key in Google Cloud Console (APIs & Services > Credentials), restrict it to the Gemini API, and paste that one instead.
 Model defaults to `gemini-flash-latest`. Change it there if Google renames models.
 Turn the AI off any time with the "AI result pages" switch. The written pages are then used.
 
@@ -32,3 +33,28 @@ Whatever she types is read by the AI. No text box = the AI uses her answers only
 - If Gemini fails, is slow (28s limit), or writes banned wording (guarantee, refund, diagnosis words, "he is cheating", etc.), the written fallback page for her pattern is used. Edit those at Admin > Offer pages.
 - If her typed words mention violence, threats, abuse or self-harm, she gets a support message and no sale. Gemini is not called.
 - The page is written once per quiz attempt and saved, so reloads cost nothing.
+
+---
+
+## Things to know before you turn the AI on (added after research)
+
+**1. Location error (the most likely problem).** Google refuses Gemini calls that come from some regions. Cloudflare Workers run in whichever data centre is near the visitor, so a call can occasionally be refused with `400 FAILED_PRECONDITION: User location is not supported`. Press **Test Gemini** in admin; if you see "location not supported", the quiz still works (visitors get your own result pages), but the AI is skipped. Fix: add this to `wrangler.jsonc` and redeploy, which pins the Worker near Google's servers:
+
+```
+"placement": { "region": "gcp:us-east4" }
+```
+
+If it still fails, leave the AI off. Nothing else breaks.
+
+**2. Free keys use stories for training.** On Gemini's free tier Google may use prompts to improve its products. Women's typed stories are sensitive. Turn on billing for the key's project (it costs very little per page) before you switch the text box on.
+
+**3. Rate limits.** Free keys allow only a handful of requests a minute. When the limit is hit, the visitor quietly gets your own result page. Billing removes this.
+
+**4. Keys that start with `AQ.`** are accepted. The Worker sends them in the `x-goog-api-key` header. Google is retiring older `AIza` keys, so `AQ.` is fine.
+
+**5. Model name.** The default is `gemini-flash-latest`, an alias that always points to Google's newest Flash. If Google retires a model, change the name in admin (AI settings). The Worker sets thinking to "low" so the page is not cut off, and retries without it if a model rejects that setting.
+
+**6. Timing.** The visitor waits up to about 20 seconds for the AI page, then sees your own page if it is not ready.
+
+## Copy to check on your landing page
+The landing page says "FREE 1-MINUTE QUIZ" and "Takes 60 seconds". With 10 questions that is tight. Consider "Takes about 2 minutes" and a longer timer.
