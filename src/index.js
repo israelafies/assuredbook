@@ -1362,29 +1362,56 @@ function viewQuizLanding(quiz, csrf, pixelId) {
   ${instructionsBlock}
 </div>
 
-<div x-show="stage === 'lead'" x-cloak class="min-h-screen flex items-center justify-center px-4 py-16 bg-gradient-to-br from-slate-950 via-indigo-950 to-slate-900">
-  <div class="max-w-md w-full bg-white rounded-2xl p-6 sm:p-8 animate-fade-in-up">
-    <h2 class="text-xl font-bold text-slate-950">Almost there</h2>
-    <p class="text-sm text-slate-500 mt-1">Tell us where to send your personalized result.</p>
-    <form @submit.prevent="submitLead()" class="mt-5 space-y-4">
-      <div>
-        <label class="block text-sm font-medium text-slate-700">First name</label>
-        <input x-model="leadForm.first_name" required maxlength="255" class="mt-1 w-full rounded-lg border border-slate-300 p-2.5 text-sm">
+<div x-show="stage === 'lead'" x-cloak class="lf">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Libre+Caslon+Text:wght@400;700&family=Nunito+Sans:wght@400;600;700;800&display=swap" rel="stylesheet">
+  <style>
+  .lf{background:#FFF8F2;color:#1F1A1C;font-family:'Nunito Sans',system-ui,-apple-system,'Segoe UI',sans-serif;min-height:100vh;min-height:100dvh;padding:44px 22px 36px}
+  .lf .in{max-width:460px;margin:0 auto;text-align:center}
+  .lf .pill{display:inline-block;background:#F4D08C;color:#8A5A1E;font-size:12.5px;letter-spacing:.3px;border-radius:999px;padding:7px 20px;margin-bottom:26px}
+  .lf h2{font-family:'Libre Caslon Text',Georgia,serif;font-weight:400;color:#3D2033;font-size:clamp(38px,11vw,52px);line-height:1.06;letter-spacing:-1px;margin:0 0 16px}
+  .lf .heart{display:inline-block;color:#D9546F;font-size:.62em;vertical-align:.12em}
+  .lf .sub{font-size:16px;line-height:1.45;margin:0 0 28px}
+  .lf .box{background:#fff;border:7px solid #EBA0B4;border-radius:30px;padding:24px 22px 22px;text-align:left;box-shadow:0 14px 34px rgba(198,77,104,.12)}
+  .lf label{display:block;font-size:17px;font-weight:600;margin:0 0 9px;color:#1F1A1C}
+  .lf .fld{margin:0 0 20px}
+  .lf input{display:block;width:100%;box-sizing:border-box;border:1.5px solid #EBA0B4;border-radius:14px;padding:15px 16px;font:400 17px 'Nunito Sans',sans-serif;color:#1F1A1C;background:#fff;outline:none}
+  .lf input::placeholder{color:#8A7A82}
+  .lf input:focus{border-color:#C64D68;box-shadow:0 0 0 3px rgba(198,77,104,.18)}
+  .lf .go{display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;box-sizing:border-box;margin-top:6px;background:#C64D68;color:#fff;border:0;border-radius:18px;padding:19px 20px;font:700 16.5px 'Nunito Sans',sans-serif;cursor:pointer;box-shadow:0 10px 24px rgba(198,77,104,.25)}
+  .lf .go:hover{background:#AD3F59}
+  .lf .go:disabled{opacity:.65;cursor:default}
+  .lf .err{color:#B3261E;font-size:15px;margin:0 0 14px}
+  .lf .wait{text-align:center;font-size:15px;color:#6b5560;margin:16px 0 0}
+  .lf .priv{font-size:15.5px;line-height:1.5;margin:24px 0 0;color:#1F1A1C}
+  .lf .back{display:block;margin:18px auto 0;background:none;border:0;color:#8A7A82;font:600 15px 'Nunito Sans',sans-serif;cursor:pointer}
+  </style>
+  <div class="in">
+    <span class="pill">BEFORE WE START</span>
+    <h2>Let's begin, love <span class="heart" aria-hidden="true">\u2665</span></h2>
+    <p class="sub">Tell us where to send your personalized result when you finish.</p>
+    <form @submit.prevent="submitLead()" class="box">
+      <div class="fld">
+        <label for="lf-name">First name</label>
+        <input id="lf-name" x-model="leadForm.first_name" required maxlength="255" placeholder="e.g. Amara" autocomplete="given-name">
       </div>
-      <div>
-        <label class="block text-sm font-medium text-slate-700">WhatsApp / phone</label>
-        <input x-model="leadForm.phone" required maxlength="30" placeholder="+1 555 123 4567" class="mt-1 w-full rounded-lg border border-slate-300 p-2.5 text-sm">
+      <div class="fld">
+        <label for="lf-phone">WhatsApp / phone</label>
+        <input id="lf-phone" x-model="leadForm.phone" required maxlength="30" inputmode="tel" placeholder="+234 ..." autocomplete="tel">
       </div>
-      <div>
-        <label class="block text-sm font-medium text-slate-700">Email</label>
-        <input x-model="leadForm.email" type="email" maxlength="255" class="mt-1 w-full rounded-lg border border-slate-300 p-2.5 text-sm">
+      <div class="fld">
+        <label for="lf-email">Email</label>
+        <input id="lf-email" x-model="leadForm.email" type="email" maxlength="255" placeholder="you@example.com" autocomplete="email">
       </div>
-      <p x-show="error" x-text="error" class="text-sm text-red-600"></p>
-      <button type="submit" :disabled="loading" class="w-full rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 transition text-white font-bold py-3.5">
-        <span x-show="!loading">${e(quiz.result_cta || 'Continue')}</span>
+      <p x-show="error" x-text="error" class="err"></p>
+      <button type="submit" :disabled="loading" class="go">
+        <span x-show="!loading">Start My Quiz</span>
         <span x-show="loading">Please wait...</span>
+        <svg width="22" height="22" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 10h12M11 5l5 5-5 5"/></svg>
       </button>
     </form>
+    <p class="priv">\u{1F512} Private \u2014 we never share your answers.<br>No spam, just your result.</p>
   </div>
 </div>
 
