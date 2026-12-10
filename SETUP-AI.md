@@ -73,4 +73,4 @@ Your result page is now written by a small writer inside the Worker. It reads th
 - To add or change wording, edit `WRITER` near `compose_offer_page` in `src/index.js`. `{a|b|c}` means "pick one".
 - Saving a page in the admin Offer editor for a pattern replaces the writer for that pattern. Leave those pages untouched if you want the writer.
 
-Installing the 6-question quiz: run `seed-betrayal-quiz.sql` once. If you ran an older version, it moves the old quiz to "draft" first (leads are kept) and the new quiz takes the same link.
+Installing the 6-question quiz: **you do not need to do anything.** The first time the deployed site gets a visit, it installs the quiz by itself (once only). An older version of the quiz is moved to "draft" with its leads kept, and the new quiz takes the same link. If you already ran `seed-betrayal-quiz.sql` by hand, it notices and does nothing. After it has run, your edits in admin are never overwritten. `seed-betrayal-quiz.sql` is still included as a manual backup.

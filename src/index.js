@@ -4929,6 +4929,246 @@ const ROUTES = [
   ['POST', '/api/admin/webhooks/{id}/delete',                handleAdminWebhookDelete],
 ];
 
+// ---------------------------------------------------------------------------
+// The 6-question quiz installs itself the first time the site runs after deploy (once only).
+// If you already ran seed-betrayal-quiz.sql by hand, it detects the questions and does nothing.
+// ---------------------------------------------------------------------------
+const SEED_QUIZ = {
+ "quiz": {
+  "title": "How Is Past Betrayal Affecting Your Ability to Trust?",
+  "subtitle": "A 1-minute trust check for women",
+  "description": "Have you ever wondered whether your past experiences are affecting the way you see your current relationship? Perhaps you have been betrayed before. Perhaps certain things your partner does bring back uncomfortable memories. Or perhaps something is happening in your relationship now that makes trusting difficult.",
+  "instructions": "Answer these 6 questions honestly. There are no right or wrong answers. Your responses will help you understand which trust-related experiences may be affecting you most.",
+  "brand_name": "Rest & Assured",
+  "primary_cta": "Start the trust check ->",
+  "result_cta": "Show me my result ->",
+  "whatsapp_cta": "Send my result to WhatsApp ->",
+  "status": "published",
+  "slug": "betrayal-trust-check"
+ },
+ "questions": [
+  {
+   "text": "Has anything changed in your relationship that's making you overthink?",
+   "options": [
+    {
+     "text": "Yes",
+     "weights": {
+      "present_concern": 2
+     }
+    },
+    {
+     "text": "I don't even know",
+     "weights": {
+      "constant_watchfulness": 1
+     }
+    },
+    {
+     "text": "No",
+     "weights": {}
+    }
+   ]
+  },
+  {
+   "text": "What is it that's keeping you anxious and overthinking?",
+   "options": [
+    {
+     "text": "He's been distant",
+     "weights": {
+      "present_concern": 1,
+      "constant_watchfulness": 1
+     }
+    },
+    {
+     "text": "He's been behaving different",
+     "weights": {
+      "present_concern": 2,
+      "constant_watchfulness": 1
+     }
+    },
+    {
+     "text": "I don't quite know",
+     "weights": {
+      "fear_repeating": 2
+     }
+    },
+    {
+     "text": "He's been lying / hiding things",
+     "weights": {
+      "present_concern": 4,
+      "concern_flag": 1
+     }
+    }
+   ]
+  },
+  {
+   "text": "What do you usually do in response to this anxiety?",
+   "options": [
+    {
+     "text": "I try to talk to him calmly, but it comes out as overthinking",
+     "weights": {
+      "constant_watchfulness": 2,
+      "reassurance_struggle": 1
+     }
+    },
+    {
+     "text": "I start accusing him",
+     "weights": {
+      "unhealed_betrayal": 2,
+      "fear_repeating": 1
+     }
+    },
+    {
+     "text": "I keep asking questions, trying to confirm if what I'm feeling is true",
+     "weights": {
+      "reassurance_struggle": 3
+     }
+    },
+    {
+     "text": "I start avoiding him, until he responds",
+     "weights": {
+      "fear_repeating": 2,
+      "constant_watchfulness": 1
+     }
+    }
+   ]
+  },
+  {
+   "text": "Have you been betrayed or lied to before — by him, or by someone before him?",
+   "options": [
+    {
+     "text": "Yes, by him before",
+     "weights": {
+      "unhealed_betrayal": 3,
+      "present_concern": 1
+     }
+    },
+    {
+     "text": "Yes, by someone before him",
+     "weights": {
+      "unhealed_betrayal": 3
+     }
+    },
+    {
+     "text": "Yes, by both",
+     "weights": {
+      "unhealed_betrayal": 3,
+      "fear_repeating": 1
+     }
+    },
+    {
+     "text": "No, but I'm still scared it will happen",
+     "weights": {
+      "fear_repeating": 3
+     }
+    }
+   ]
+  },
+  {
+   "text": "When he reassures you or explains himself, what happens?",
+   "options": [
+    {
+     "text": "I feel better, but it doesn't last",
+     "weights": {
+      "reassurance_struggle": 3
+     }
+    },
+    {
+     "text": "I feel better for a while, then I start overthinking again",
+     "weights": {
+      "reassurance_struggle": 3
+     }
+    },
+    {
+     "text": "I don't believe him, even when I want to",
+     "weights": {
+      "reassurance_struggle": 2,
+      "present_concern": 1
+     }
+    },
+    {
+     "text": "I feel worse, because I feel like I'm being too much",
+     "weights": {
+      "reassurance_struggle": 2,
+      "unhealed_betrayal": 1
+     }
+    }
+   ]
+  },
+  {
+   "text": "What's the biggest thing you wish you could change about how you experience relationships?",
+   "options": [
+    {
+     "text": "I want to stop expecting betrayal",
+     "weights": {
+      "fear_repeating": 3
+     }
+    },
+    {
+     "text": "I want to trust without constantly needing reassurance",
+     "weights": {
+      "reassurance_struggle": 3
+     }
+    },
+    {
+     "text": "I want to stop letting past experiences affect my present relationship",
+     "weights": {
+      "unhealed_betrayal": 3
+     }
+    },
+    {
+     "text": "I want to recognise genuine red flags without second-guessing myself",
+     "weights": {
+      "present_concern": 3,
+      "constant_watchfulness": 1
+     }
+    }
+   ]
+  }
+ ]
+};
+
+let seed_checked = false;
+async function ensure_seed_quiz(env) {
+  if (seed_checked) return;
+  seed_checked = true;
+  try {
+    const FLAG = 'seed_betrayal_quiz_v6';
+    if (await setting_get(env, FLAG, '')) return;
+    const first = SEED_QUIZ.questions[0].text;
+    const have = await env.DB.prepare('SELECT id FROM questions WHERE question_text = ? LIMIT 1').bind(first).first();
+    if (have) { await setting_set(env, FLAG, 'already-present'); return; }
+    // Claim the job so two visitors arriving together cannot both install it.
+    const claim = await env.DB.prepare(`INSERT OR IGNORE INTO settings ("key", value) VALUES (?, 'installing')`).bind(FLAG).run();
+    if (!claim.meta || claim.meta.changes !== 1) return;
+    try {
+      const q = SEED_QUIZ.quiz;
+      const stmts = [
+        env.DB.prepare(`UPDATE quizzes SET slug = slug || '-old-' || id, status = 'draft' WHERE slug = ?`).bind(q.slug),
+        env.DB.prepare(`INSERT INTO quizzes (uuid, title, subtitle, description, instructions, brand_name, primary_cta, result_cta, whatsapp_cta, status, slug)
+          VALUES (lower(hex(randomblob(16))), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+          .bind(q.title, q.subtitle, q.description, q.instructions, q.brand_name, q.primary_cta, q.result_cta, q.whatsapp_cta, q.status, q.slug),
+      ];
+      SEED_QUIZ.questions.forEach((qu, i) => {
+        stmts.push(env.DB.prepare(`INSERT INTO questions (quiz_id, type, question_text, is_required, is_active, "order")
+          VALUES ((SELECT id FROM quizzes WHERE slug = ?), 'single_choice', ?, 1, 1, ?)`).bind(q.slug, qu.text, i + 1));
+        qu.options.forEach((o, j) => {
+          stmts.push(env.DB.prepare(`INSERT INTO answer_options (question_id, option_text, score_value, category_weights, "order")
+            VALUES ((SELECT MAX(id) FROM questions), ?, 0, ?, ?)`).bind(o.text, JSON.stringify(o.weights), j + 1));
+        });
+      });
+      await env.DB.batch(stmts);
+      await setting_set(env, FLAG, 'done');
+    } catch (err) {
+      console.error('Quiz install failed', err && err.message || err);
+      await env.DB.prepare('DELETE FROM settings WHERE "key" = ?').bind(FLAG).run().catch(() => {});
+      seed_checked = false;
+    }
+  } catch (err) {
+    console.error('Quiz install check failed', err && err.message || err);
+    seed_checked = false;
+  }
+}
+
 export default {
   async fetch(request, env) {
     try {
@@ -4937,6 +5177,7 @@ export default {
       }
       const url = new URL(request.url);
       const pathname = url.pathname.replace(/\/+$/, '') || '/';
+      await ensure_seed_quiz(env);
 
       if (request.method === 'POST' && pathname === '/api/paystack/webhook') {
         return await handlePaystackWebhook(request, env);
