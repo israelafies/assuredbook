@@ -58,3 +58,19 @@ If it still fails, leave the AI off. Nothing else breaks.
 
 ## Copy to check on your landing page
 The landing page says "FREE 1-MINUTE QUIZ" and "Takes 60 seconds". With 10 questions that is tight. Consider "Takes about 2 minutes" and a longer timer.
+
+---
+
+## The built-in writer (no AI service needed)
+
+Your result page is now written by a small writer inside the Worker. It reads the 6 answers and builds the page from a bank of about 56 hand-written sentence templates with 83 word-swap groups, so two women with the same answers still get different wording (the wording is chosen from her attempt id, so her page never changes when she reloads). It costs nothing, never fails, and sends no one's story anywhere.
+
+- It runs whenever the AI is switched off, has no key, or fails.
+- If the AI is switched on and works, the AI page is used instead.
+- The skeleton is your own page: voice note, images, "I was you" story, price and checkout. Only the middle changes per woman.
+- If she mentioned danger or self-harm in the optional text box, she still gets the support page and no sale.
+- If she says he has been lying or hiding things, the page never tells her it is only her anxiety.
+- To add or change wording, edit `WRITER` near `compose_offer_page` in `src/index.js`. `{a|b|c}` means "pick one".
+- Saving a page in the admin Offer editor for a pattern replaces the writer for that pattern. Leave those pages untouched if you want the writer.
+
+Installing the 6-question quiz: run `seed-betrayal-quiz.sql` once. If you ran an older version, it moves the old quiz to "draft" first (leads are kept) and the new quiz takes the same link.

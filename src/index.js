@@ -1972,7 +1972,7 @@ const SECOND_PHRASE = {
 };
 
 // Short lines that reflect her own answers back to her in the written fallback page.
-function offer_extras(detail, key) {
+function offer_extras(detail, key, seed) {
   const text = (detail.chosen || []).map(c => c.answer).join(' | ');
   const rules = [
     [/someone i trusted deeply betrayed me/i, 'You told us someone you trusted deeply betrayed you, and hurt like that does not simply switch off.'],
@@ -1987,7 +1987,7 @@ function offer_extras(detail, key) {
     ? `Alongside this, your answers also point to ${SECOND_PHRASE[detail.secondary_category]}.` : '';
   const concern = detail.concern_flag && key !== 'present_concern'
     ? 'You also told us there has been dishonesty, inconsistency or broken promises in your current relationship. That deserves to be looked at properly, not dismissed as overthinking.' : '';
-  return { details, secondary, concern };
+  return { details, secondary, concern, compose: { chosen: detail.chosen || [], story: detail.story || '', concern: !!detail.concern_flag, seed: seed || '' } };
 }
 
 // WhatsApp-style voice note player. Runs on the offer page for every [audio] shortcode.
@@ -2223,7 +2223,7 @@ async function handleOffer(request, env, ctx, params) {
   let template = ai && ai.status === 'ok' ? ai.template : '';
   if (!template) {
     const detail = await scoring_calculate(env, attempt);
-    template = await offer_template(env, key, offer_extras(detail, key));
+    template = await offer_template(env, key, offer_extras(detail, key, attempt.attempt_id));
   }
   return htmlResponse(viewOffer({
     attempt, lead,
@@ -2641,7 +2641,200 @@ const OFFER_PAGES = {
 const OFFER_PAGE_MAX = 30000;
 const PROOF_IMAGES = ['/media/8c5716c5e82bb73cb153ab18c77954fe', '/media/59a09a0726c0379783c8da9c8d6bca6e'];
 
+// ---------------------------------------------------------------------------
+// Mini writer: builds a personal result page from her answers, with no AI service.
+// Every line is written as {option one|option two} groups. One option is picked per group,
+// using her attempt id as the seed, so each woman gets her own wording and a reload never changes it.
+// ---------------------------------------------------------------------------
+function spin_rng(seedText) {
+  let h = 2166136261;
+  for (const ch of String(seedText || 'x')) { h ^= ch.charCodeAt(0); h = Math.imul(h, 16777619); }
+  let a = h >>> 0;
+  return () => {
+    a = (a + 0x6D2B79F5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+// Resolves {a|b|c} groups, innermost first. {name}, {price} and {product} have no "|" so they stay as they are.
+function spin(text, rnd) {
+  let s = String(text), prev;
+  do {
+    prev = s;
+    s = s.replace(/\{([^{}]*\|[^{}]*)\}/g, (_, g) => { const o = g.split('|'); return o[Math.floor(rnd() * o.length)]; });
+  } while (s !== prev);
+  return s.replace(/  +/g, ' ').replace(/ +([,.!?])/g, '$1');
+}
+const cap1 = s => s.charAt(0).toUpperCase() + s.slice(1);
+
+const WRITER_QUESTIONS = {
+  trigger: /anything changed/i,
+  reason: /keeping you anxious/i,
+  reaction: /usually do in response/i,
+  past: /betrayed or lied/i,
+  reassure: /reassures you/i,
+  wish: /wish you could change/i,
+};
+const WRITER_OPTIONS = {
+  trigger: { yes: /^yes/i, unsure: /don'?t even know/i, no: /^no/i },
+  reason: { distant: /distant/i, different: /different/i, unsure: /don'?t quite know/i, lying: /lying|hiding/i },
+  reaction: { calm: /calmly/i, accuse: /accusing/i, ask: /asking questions/i, avoid: /avoiding/i },
+  past: { both: /by both/i, him: /^yes, by him/i, other: /someone before him/i, none: /^no/i },
+  reassure: { brief: /doesn'?t last/i, while: /for a while/i, disbelieve: /don'?t believe/i, worse: /feel worse/i },
+  wish: { expect: /expecting betrayal/i, reassurance: /without constantly needing reassurance/i, past: /past experiences/i, flags: /red flags/i },
+};
+
+const WRITER = {
+  // Sentence about what happened before. Goes after "Based on what you told me, ..."
+  past: {
+    him: `you've been hurt by him before, and that kind of hurt {doesn't just switch off|doesn't disappear on its own|stays with a person much longer than anyone admits}`,
+    other: `someone before him {broke your trust|hurt you badly}, and a part of you {never really got the chance to heal|is still carrying it}`,
+    both: `you've been hurt more than once, by someone before him and by him too, and {that kind of weight adds up|your heart has had to carry a lot}`,
+    none: `you haven't lived through a big betrayal, but the fear of one {sits very close to you|feels very real to you|is already living inside you}`,
+  },
+  trigger: {
+    yes: `{Something has changed in your relationship|Something did change between the two of you}, and {you noticed it|your heart noticed it first}.`,
+    unsure: `{You can't even say what has changed|You're not sure what changed}, only that {you feel it|something feels different}.`,
+    no: `{From the outside|On paper}, {nothing big has changed|nothing dramatic has happened}, yet {your mind still won't settle|you still can't switch your thoughts off}.`,
+  },
+  reason: {
+    distant: `{He's been distant lately|Lately he has felt distant}, and when someone you love goes quiet, {a heart that has been hurt|a mind that is already on guard} {rushes to fill the silence|fills the silence} {with the worst possible story|with a story that scares you}.`,
+    different: `{He's been behaving differently|Something in the way he behaves has shifted}, and {even a small change|a change that others might not notice} {feels like a warning|feels huge} when {you're already on guard|your trust has been shaken before}.`,
+    unsure: `You {can't quite put your finger on it|don't even know what exactly is wrong}, and {not knowing|that fog} is {its own kind of tiring|exhausting in its own way}.`,
+    lying: `{You feel he has been lying or hiding things|Something he has said or done feels hidden|Something about what he tells you doesn't add up}. {I won't tell you to brush that off|That is not something I'm going to tell you to ignore}, and I won't tell you to panic either.`,
+  },
+  skeleton: {
+    listen: `{🎧 Tap play, love|🎧 Press play, love|🎧 Before you read on, tap play, love} — {I saw your answers and I want to tell you something first|I went through your answers and there is something I want you to hear first}.`,
+    notblind: `{I'm not going to sit here and tell you to just trust him blindly|I won't sit here and tell you to just trust him blindly|I'm not going to tell you to ignore your feelings and trust him blindly}.`,
+    other: `{Pause for a second and ask yourself the other question|Now pause for a second and ask yourself the other question|Before you go further, ask yourself the other question}:`,
+  },
+  whatifs: {
+    distant: [`What if he really is pulling away?`, `What if his interest is fading?`, `What if there's someone else?`],
+    different: [`What if this change really means something?`, `What if he is hiding the reason he is different?`, `What if I'm the last to know?`],
+    unsure: [`What if my feeling is right and I just can't see it yet?`, `What if something is slowly going wrong?`, `What if I'm missing something that's right in front of me?`],
+    lying: [`What if he really is lying to me?`, `What if what he's hiding is real?`, `What if I have been ignoring the signs?`],
+  },
+  other: {
+    default: `What if he's not doing half the things your anxiety is accusing him of?`,
+    lying: `What if you could look at this clearly, instead of through panic?`,
+  },
+  lyingNote: `{Because if something real is going on, you deserve to see it clearly, not through fear|Because if something real is happening, you deserve clear eyes, not a panicking mind}. {And if some of it is fear, you deserve to know that too|And if part of it is fear from the past, you deserve to know that as well}.`,
+  burned: {
+    hurt: `When you've been {burned|hurt} before, a {slow reply|quiet mood|change in his tone} doesn't feel small, it feels like danger.`,
+    none: `When the fear of being betrayed already lives inside you, a {slow reply|quiet mood|change in his tone} doesn't feel small, it feels like danger.`,
+  },
+  reaction: {
+    calm: `So you try to {talk to him calmly|stay calm and bring it up|speak to him gently}, but {somewhere along the way|halfway through} it comes out as overthinking, {too many questions and every worry at once|one worry after another}, and you {walk away|end the conversation} feeling {even less heard|more confused than before}.`,
+    accuse: `So when the fear gets loud, {it comes out as accusation|you start accusing him}, {not because you want a fight|even though what you really want is peace}, but because {the fear|the hurt} needs somewhere to go.`,
+    ask: `So you keep asking questions, {again and again|over and over}, {trying to confirm|hoping to find out} whether what you feel is true, and {the answer never seems to be enough|no answer ever seems to land}.`,
+    avoid: `So you {pull away|go quiet|start avoiding him} and wait for him to respond, {hoping he will come to you|testing whether he will notice}, and {the silence only feeds the fear|the waiting only feeds the story}.`,
+  },
+  reassure: {
+    brief: `And when he reassures you, you feel better, {but it doesn't last|but only for a moment}.`,
+    while: `And when he explains himself, you feel better {for a while|for a little while}, then {the overthinking comes back|the doubts creep back in}.`,
+    disbelieve: `And {even when he explains himself|when he reassures you}, you {find it hard to believe him|don't believe him}, {even when you want to|and you hate that you can't}.`,
+    worse: `And when he reassures you, you {actually feel worse|end up feeling worse}, because you start to feel like you're being too much. {You are not too much|You're not too much, love}. {You are carrying something heavy, and it is finding its way out|Something heavy is looking for a way out}.`,
+  },
+  panic: `{And even if something really is off, reacting out of panic rarely gets you the truth|Even if something is genuinely off, reacting out of panic rarely brings the truth out}. It usually {leaves you more drained|leaves you worn out} or {pushes things to a breaking point|pushes things closer to a breaking point}.`,
+  care: `If you're here, it's because you care deeply and you want to protect what matters without losing your peace.`,
+  wish: {
+    expect: `You told me you want to {stop expecting betrayal|stop waiting for the next betrayal}. {That is exactly where this guide begins|This guide was written for exactly that}.`,
+    reassurance: `You told me you want to {trust without constantly needing reassurance|feel secure without needing him to prove it again and again}. {That is exactly where this guide begins|This guide was written for exactly that}.`,
+    past: `You told me you want to {stop letting your past experiences affect your present relationship|stop letting what happened before decide how you see him today}. {That is exactly where this guide begins|This guide was written for exactly that}.`,
+    flags: `You told me you want to {recognise genuine red flags without second-guessing yourself|tell a real red flag from fear without doubting yourself}. {That is exactly where this guide begins|This guide was written for exactly that}.`,
+  },
+  wishBullet: {
+    expect: `Stop waiting for the next betrayal and {start seeing him as he is today|see this relationship as it is today}`,
+    reassurance: `Feel secure {without needing him to prove himself again and again|without constantly needing reassurance}`,
+    past: `Stop letting {the past|old experiences} {decide how you read the present|write the story of this relationship}`,
+    flags: `Recognise genuine red flags {without second-guessing yourself|and trust your own judgement again}`,
+  },
+  bullets: [
+    `Separate real warning signs from anxiety-driven overthinking`,
+    `Stop checking, chasing, and over-analyzing every quiet moment`,
+    `Approach what's happening with steady clarity instead of fear, and bring it up without starting a fight`,
+  ],
+  story: [
+    [/last seen|online|whatsapp|read receipt|grey tick|gray tick/i, `You even mentioned {his online activity|the small signs you keep checking}, and I understand how much {those small details|those little signs} can {weigh on you|take over your mind}.`],
+    [/cheat|affair|other woman|another woman/i, `You {also wrote about|mentioned} cheating, and I want you to know I am not here to {dismiss that|brush it aside}.`],
+    [/phone|message|chat|text/i, `You {mentioned|wrote about} his phone and messages, and I {understand|hear} how {heavy|loud} that can feel.`],
+    [/lie|lied|lying|hiding|hid/i, `You wrote about {lies|dishonesty}, and that {deserves to be taken seriously|is not something to wave away}.`],
+  ],
+};
+
+function compose_offer_page(src) {
+  const chosen = (src && src.chosen) || [];
+  const found = {};
+  let hits = 0;
+  for (const c of chosen) {
+    for (const [qk, qre] of Object.entries(WRITER_QUESTIONS)) {
+      if (!qre.test(c.question || '')) continue;
+      for (const [ok, ore] of Object.entries(WRITER_OPTIONS[qk])) {
+        if (ore.test(c.answer || '')) { found[qk] = ok; hits++; break; }
+      }
+      break;
+    }
+  }
+  if (hits < 3) return null; // Her quiz is not the one this writer was made for.
+
+  const rnd = spin_rng((src.seed || 'seed') + '|rest-and-assured');
+  const S = t => spin(t, rnd);
+  const lying = found.reason === 'lying' || !!src.concern;
+  const hurt = found.past && found.past !== 'none';
+  const out = [];
+
+  out.push(`[big]Hi {name}\u{1F497}, I read your answers.[/big]`);
+
+  // Opening: past + now
+  const open = [];
+  if (found.past) open.push(S(`Based on what you told me, ${WRITER.past[found.past]}.`));
+  if (found.trigger) open.push(S(WRITER.trigger[found.trigger]));
+  if (found.reason) open.push(S(WRITER.reason[found.reason]));
+  const story = String(src.story || '');
+  for (const [re, line] of WRITER.story) { if (re.test(story)) { open.push(S(line)); break; } }
+  if (open.length) out.push(open.join(' '));
+
+  out.push(S(WRITER.skeleton.listen));
+  out.push(`[audio url="/media/0aa2f6ba11e20dd514f2acc80e6b8ec1"]`);
+  out.push(S(WRITER.skeleton.notblind));
+
+  const wi = WRITER.whatifs[found.reason] || WRITER.whatifs.unsure;
+  out.push(`[box]\n${wi.join('\n\n')}\n[/box]`);
+
+  out.push(S(WRITER.skeleton.other));
+  out.push(`[big]${lying ? WRITER.other.lying : WRITER.other.default}[/big]`);
+  if (lying) out.push(S(WRITER.lyingNote));
+
+  out.push(`[image url="/media/1b10ce1b67f1569cf67dd3ad02438891"]`);
+
+  const refl = [S(hurt ? WRITER.burned.hurt : WRITER.burned.none)];
+  if (found.reaction) refl.push(S(WRITER.reaction[found.reaction]));
+  if (found.reassure) refl.push(S(WRITER.reassure[found.reassure]));
+  const tail = [S(WRITER.panic)];
+  tail.push(WRITER.care);
+  out.push(`[box]\n${refl.join(' ')}\n\n${tail.join(' ')}\n[/box]`);
+
+  out.push(`[big]You don't need more guesswork. You need a calm way to see clearly.[/big]`);
+  out.push(S(`That's why I wrote this guide for the woman who feels something isn't sitting right, yet doesn't know how to bring it up or read the signs without spiraling or starting a fight.`));
+  out.push(S(`I wrote it because I was you, love. After I was betrayed, I carried that fear into my next relationship and almost destroyed a good man — not because he was cheating, but because I was punishing him for someone else's crime. I had to learn how to tell the difference between fear and a real warning sign.${lying ? ' And if there is something real, this guide teaches you to see that clearly too.' : ''}`));
+  if (found.wish) out.push(S(WRITER.wish[found.wish]));
+  out.push(`Inside, you'll learn how to:`);
+  const bullets = [...WRITER.bullets];
+  if (found.wish) bullets.unshift(S(WRITER.wishBullet[found.wish]));
+  out.push(`[text color="#8A4A6E"]What you'll get inside:[/text]\n` + bullets.map(b => '- ' + b).join('\n'));
+  out.push(S(`All for [text color="accent"]**{price}**[/text] — {less than a plate of food|about the price of a plate of food|less than a meal out}, for peace of mind you can use right away.`));
+  out.push(`[image url="${PROOF_IMAGES[0]}"]`);
+  out.push(`[image url="${PROOF_IMAGES[1]}"]`);
+  out.push(`[card]\n[big]{product}[/big]\n\n[audio url="/media/7bda2f47efc51ea595b17fc93ba37812"]\n\n[checkout button="Yes, I want clarity"]\n[/card]`);
+  return out.join('\n\n');
+}
+
 function default_offer_template(key, extras) {
+  if (extras && extras.compose) {
+    const composed = compose_offer_page(extras.compose);
+    if (composed) return composed;
+  }
   const c = PATTERN_COPY[key] || PATTERN_COPY.general;
   const x = extras || {};
   const paras = [...c.intro, ...(x.details || []), x.concern, x.secondary].filter(Boolean);
@@ -2765,11 +2958,16 @@ function render_offer_template(template, vars) {
     if (inButton) return fill(e(text.trim()));
     return text.split(/\n\s*\n/).map(t => t.trim()).filter(Boolean)
       .map(t => {
-        const lines = t.split('\n');
-        if (lines.every(l => /^-\s+\S/.test(l))) {
-          return '<ul>' + lines.map(l => '<li>' + fill(e(l.replace(/^-\s+/, ''))) + '</li>').join('') + '</ul>';
+        // A list may start right under a line of text, with no blank line between them.
+        const out = []; let para = [], items = [];
+        const endPara = () => { if (para.length) out.push('<p>' + fill(e(para.join('\n'))).replace(/\n/g, '<br>') + '</p>'); para = []; };
+        const endList = () => { if (items.length) out.push('<ul>' + items.map(x => '<li>' + fill(e(x)) + '</li>').join('') + '</ul>'); items = []; };
+        for (const l of t.split('\n')) {
+          if (/^-\s+\S/.test(l)) { endPara(); items.push(l.replace(/^-\s+/, '')); }
+          else { endList(); para.push(l); }
         }
-        return '<p>' + fill(e(t)).replace(/\n/g, '<br>') + '</p>';
+        endPara(); endList();
+        return out.join('');
       }).join('');
   };
 
