@@ -74,3 +74,13 @@ Your result page is now written by a small writer inside the Worker. It reads th
 - Saving a page in the admin Offer editor for a pattern replaces the writer for that pattern. Leave those pages untouched if you want the writer.
 
 Installing the 6-question quiz: **you do not need to do anything.** The first time the deployed site gets a visit, it installs the quiz by itself (once only). An older version of the quiz is moved to "draft" with its leads kept, and the new quiz takes the same link. If you already ran `seed-betrayal-quiz.sql` by hand, it notices and does nothing. After it has run, your edits in admin are never overwritten. `seed-betrayal-quiz.sql` is still included as a manual backup.
+
+
+## Result responses (v9): Gemini writes the pages ahead of time
+
+1. Write your questions in Admin > Quizzes (choice questions: single choice, yes/no, dropdown).
+2. Save your Gemini key in Settings.
+3. Open Admin > Responses, choose the quiz, press **Generate responses**. Each press writes a few pages (3 to 10). Tick "Keep going until finished" to loop.
+4. When someone finishes the quiz, her page is looked up in the database. Gemini is not called.
+
+Notes: one page is written per combination of answers. If her exact combination is not written yet, she gets the closest written page. If nothing is written, she sees only the picture and the payment button. Changing a question or its options makes old pages stale: use Start over, then generate again. The automatic sample quiz is no longer installed.

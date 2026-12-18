@@ -1163,6 +1163,7 @@ function adminNav(currentUser, csrf) {
         <a href="/admin/quizzes" class="px-3 py-2 rounded-lg text-sm font-medium hover:bg-white/10">Quizzes</a>
         <a href="/admin/leads" class="px-3 py-2 rounded-lg text-sm font-medium hover:bg-white/10">Leads</a>
         <a href="/admin/offer" class="px-3 py-2 rounded-lg text-sm font-medium hover:bg-white/10">Offer pages</a>
+        <a href="/admin/responses" class="px-3 py-2 rounded-lg text-sm font-medium hover:bg-white/10">Responses</a>
         <a href="/admin/settings" class="px-3 py-2 rounded-lg text-sm font-medium hover:bg-white/10">Settings</a>
       </div>
       <div class="hidden md:flex items-center gap-4">
@@ -1182,6 +1183,7 @@ function adminNav(currentUser, csrf) {
     <a href="/admin/quizzes" class="block px-3 py-2 rounded-lg text-sm font-medium hover:bg-white/10">Quizzes</a>
     <a href="/admin/leads" class="block px-3 py-2 rounded-lg text-sm font-medium hover:bg-white/10">Leads</a>
     <a href="/admin/offer" class="block px-3 py-2 rounded-lg text-sm font-medium hover:bg-white/10">Offer pages</a>
+    <a href="/admin/responses" class="block px-3 py-2 rounded-lg text-sm font-medium hover:bg-white/10">Responses</a>
     <a href="/admin/settings" class="block px-3 py-2 rounded-lg text-sm font-medium hover:bg-white/10">Settings</a>
     <form method="POST" action="/admin/logout">
       <input type="hidden" name="_csrf" value="${e(csrf)}">
@@ -2222,6 +2224,9 @@ async function handleOffer(request, env, ctx, params) {
   const key = offer_page_key(attempt.result_category);
   let template = ai && ai.status === 'ok' ? ai.template : '';
   if (!template) {
+    try { template = await gen_find_for_attempt(env, attempt); } catch (err) { console.error('Written page lookup failed', err && err.message || err); }
+  }
+  if (!template) {
     const detail = await scoring_calculate(env, attempt);
     template = await offer_template(env, key, offer_extras(detail, key, attempt.attempt_id));
   }
@@ -2608,7 +2613,8 @@ async function ai_prepare_offer_page(env, attempt, lead, detail) {
     await event_log(env, 'ai_safety', attempt.quiz_id, attempt.attempt_id);
     return;
   }
-  if ((await setting_get(env, 'ai_enabled', '1')) === '0' || !(await gemini_key(env))) return;
+  return; // Pages are written ahead of time (admin > Result responses). Nothing is sent to Gemini while she waits.
+  // eslint-disable-next-line no-unreachable
   const result = await gemini_generate(env, ai_system_prompt(), ai_user_prompt(lead, detail));
   const cleaned = result.text ? ai_clean_template(result.text) : null;
   if (cleaned) {
@@ -2625,6 +2631,363 @@ async function handleAdminAiTest(request, env, ctx) {
   const r = await gemini_generate(env, 'Reply with the single word OK.', 'Say OK.', 300);
   if (r.error) return jsonResponse({ message: r.error }, 422);
   return jsonResponse({ ok: true, reply: String(r.text).slice(0, 40) });
+}
+
+// ---------------------------------------------------------------------------
+// Pre-written responses. Gemini writes one page for every combination of answers, ahead of time,
+// when the admin presses the button. When a woman finishes the quiz her page is simply looked up.
+// No AI call happens while she waits.
+// ---------------------------------------------------------------------------
+const OFFER_IMAGE = '/media/1b10ce1b67f1569cf67dd3ad02438891';
+const GEN_SINGLE_TYPES = ['single_choice', 'yes_no', 'dropdown'];
+const GEN_NOTES_MAX = 3000;
+let gen_table_ready = false;
+
+async function ensure_gen_table(env) {
+  if (gen_table_ready) return;
+  await env.DB.prepare(
+    `CREATE TABLE IF NOT EXISTS gen_pages (id INTEGER PRIMARY KEY AUTOINCREMENT, quiz_id INTEGER NOT NULL, qhash TEXT NOT NULL, sig TEXT NOT NULL, answers TEXT NOT NULL, template TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT (datetime('now')), UNIQUE(quiz_id, sig))`
+  ).run();
+  gen_table_ready = true;
+}
+
+function gen_hash(text) {
+  let h = 2166136261;
+  for (const ch of String(text)) { h ^= ch.charCodeAt(0); h = Math.imul(h, 16777619); }
+  return (h >>> 0).toString(36);
+}
+
+// The questions that shape her page: the visible choice questions. Text boxes and multi-select are not part of the key.
+async function gen_space(env, quizId) {
+  const all = await question_with_options_for_quiz(env, quizId, true);
+  const qs = all.filter(q => GEN_SINGLE_TYPES.includes(q.type) && (q.options || []).length);
+  let total = qs.length ? 1 : 0;
+  for (const q of qs) total *= q.options.length;
+  const hash = gen_hash(qs.map(q => q.id + ':' + q.options.map(o => o.id).join(',')).join(';'));
+  return { qs, total, hash };
+}
+
+// Turns a number into one choice per question.
+function gen_combo(space, index) {
+  const picks = [];
+  let n = index;
+  for (let i = space.qs.length - 1; i >= 0; i--) {
+    const opts = space.qs[i].options;
+    picks[i] = opts[n % opts.length];
+    n = Math.floor(n / opts.length);
+  }
+  return picks;
+}
+function gen_sig(space, picks) { return space.qs.map((q, i) => q.id + '.' + (picks[i] ? picks[i].id : 0)).join('-'); }
+
+async function gen_pick_missing(env, space, want) {
+  const rows = await env.DB.prepare('SELECT sig FROM gen_pages WHERE quiz_id = ? AND qhash = ?').bind(space.quizId, space.hash).all();
+  const have = new Set((rows.results || []).map(r => r.sig));
+  const missing = space.total - have.size;
+  if (missing <= 0) return [];
+  want = Math.min(want, missing);
+  const picked = new Map();
+  for (let tries = 0; picked.size < want && tries < 3000; tries++) {
+    const picks = gen_combo(space, Math.floor(Math.random() * space.total));
+    const sig = gen_sig(space, picks);
+    if (!have.has(sig) && !picked.has(sig)) picked.set(sig, picks);
+  }
+  for (let i = 0; picked.size < want && i < Math.min(space.total, 200000); i++) {
+    const picks = gen_combo(space, i);
+    const sig = gen_sig(space, picks);
+    if (!have.has(sig) && !picked.has(sig)) picked.set(sig, picks);
+  }
+  return [...picked.entries()].map(([sig, picks]) => ({ sig, picks }));
+}
+
+function gen_system_prompt(notes) {
+  return `You write the personal result page for "Rest & Assured: When Fear Takes Over Your Relationship", a self-help PDF book by Beatrice for women whose trust was damaged and who now find it hard to feel safe with a current partner.
+A woman has just finished a short quiz after clicking a Facebook ad. She knows nothing about the book. You are given her quiz answers. Write the WHOLE page she reads next, speaking to her as "you", in a warm, direct, plain voice with short paragraphs and simple English.
+
+THE HEART OF THE PAGE: she must feel that someone has been watching her life. Do not summarise her answers. Describe HER: what she does on an ordinary day and late at night, the things she checks and replays, how she acts when he goes quiet or changes, how she questions him or holds it in, what she tells herself, how she feels afterwards, what she does to calm down and why it never lasts, and what kind of person she is underneath (what she gives, how carefully she loves, why she is tired). Be specific and concrete, like "you read his message three times and decide what his tone meant". Everything you say must follow from her answers or be a natural consequence of them. Do not invent facts about her life: no names, jobs, events, places, years or numbers. Two different sets of answers must give two clearly different pages. Never give her a label or a type name.
+
+FACTS ABOUT THE BOOK (use only these)
+- Core idea: tell an old trust wound apart from a real problem happening now. It never teaches women to dismiss genuine warning signs.
+- Tools: the Trust Engine (trigger, story, emotion, reaction), Fact vs. Story, the Wound vs. Problem Test, honest communication versus interrogation.
+- A 30-day practice plan in four weekly themes (Awareness, Interruption, Communication, Trust), about 10 to 15 minutes a day.
+- A PDF ebook of about 230 pages with instant access after payment. The price is {price}.
+- Beatrice wrote it from her own experience of betrayal.
+- There are NO bonuses, refunds, guarantees, testimonials, live programme, deadlines or scarcity. Never mention any.
+
+SHORTCODES YOU MUST USE (plain text, the page is built from them)
+[big]Heading text[/big]  a large heading. Optional size="22" (pixels 10-80), color="accent", align="center".
+[lead]One bold line[/lead]  a bold accent-coloured line.
+[box]...[/box]  a bordered box. Good for a short run of "what if" questions or the things she does.
+[panel]...[/panel]  a soft tinted panel for validation or one key idea.
+[card]...[/card]  the final offer card. Put the checkout inside it.
+[price]{price}[/price]  shows the price big and centred, just above the final card.
+[button]Yes, I want clarity[/button]  a soft call-to-action button that scrolls to the checkout. Use it once, before the price.
+[center]...[/center]  centres text.
+[text color="accent"]words[/text]  coloured words inside a paragraph.
+**words**  bold.
+- item  a bullet. Every line of a list starts with "- ". A list is its own paragraph.
+{name} {price} {product}  fill in automatically. ALWAYS write these placeholders. Never write a real name or price.
+[checkout button="Yes, I want clarity"]  the payment button. Use it exactly once, inside the final [card].
+Leave one empty line between paragraphs. Do not use any other shortcode, no images, no audio, no HTML, no markdown headings, no emojis except a single heart after the name in the first line, and no link.
+
+PAGE STRUCTURE (450 to 650 words)
+1. [big]Hi {name}, I read your answers.[/big]
+2. [lead]...[/lead] one line that tells her what you see in her, not a category name.
+3. Four to six short paragraphs that tell her story as above. At least one may sit inside a [box].
+4. [big]You don't need more guesswork. You need a calm way to see clearly.[/big] then a short paragraph separating what she knows from what she imagines, and asking whether a genuine behaviour needs to be addressed.
+5. A short paragraph on how Rest & Assured helps, then [button]Yes, I want clarity[/button], then [text color="accent"]Inside, you'll learn how to:[/text] and three or four bullets from the book facts (include the 30-day plan).
+6. [price]{price}[/price]
+7. The final [card] holding [big size="21"]{product}[/big], [checkout button="Yes, I want clarity"] and then [center][text size="12"]Instant access \u2022 Read in 15 minutes \u2022 Private & gentle[/text][/center].
+
+HARD RULES
+- Never say or imply that he is or is not cheating, lying, or losing interest. You cannot know.
+- Never use clinical words: trauma, disorder, attachment style, anxious, avoidant, narcissist, PTSD, clinical, diagnosis, therapy labels.
+- If her answers say something real is happening now (dishonesty, hiding, broken promises), say clearly that this deserves to be looked at and must not be dismissed as overthinking, and that healing from the past does not mean tolerating present dishonesty.
+- Never promise a result: no "you will know the truth", "save your relationship", "make him faithful", "stop overthinking forever".
+- Do not invent statistics, testimonials, reviews, bonuses, refunds or deadlines.
+- Output only the page in shortcodes. No explanations before or after.${notes ? `
+
+EXTRA INSTRUCTIONS FROM THE AUTHOR (follow them, but never break the hard rules above)
+${notes}` : ''}`;
+}
+
+function gen_user_prompt(space, picks) {
+  const lines = ['Her quiz answers:'];
+  space.qs.forEach((q, i) => { lines.push(`Q: ${q.question_text}`, `A: ${picks[i] ? picks[i].option_text : '(no answer)'}`, ''); });
+  lines.push('Write her page now.');
+  return lines.join('\n');
+}
+
+// Puts the picture after the first paragraph that follows the opening heading.
+function gen_with_image(t) {
+  const note = `[image url="${OFFER_IMAGE}"]\n\n`;
+  const m = t.match(/\[\/big\]\n\n(?:\[lead[^\]]*\][\s\S]*?\[\/lead\]|[^\n]+)\n\n/);
+  return m ? t.slice(0, m.index + m[0].length) + note + t.slice(m.index + m[0].length) : t.replace(/^/, note);
+}
+
+async function gen_make_one(env, space, picks, notes) {
+  const r = await gemini_generate(env, gen_system_prompt(notes), gen_user_prompt(space, picks), 8192);
+  if (r.error) return { error: r.error };
+  const cleaned = ai_clean_template(r.text);
+  if (!cleaned) return { error: 'A page was rejected by the safety checks (wording or length). Press the button again.' };
+  return { template: gen_with_image(cleaned) };
+}
+
+async function gen_stats(env, quizId) {
+  await ensure_gen_table(env);
+  const space = await gen_space(env, quizId);
+  space.quizId = quizId;
+  const done = (await env.DB.prepare('SELECT COUNT(*) AS n FROM gen_pages WHERE quiz_id = ? AND qhash = ?').bind(quizId, space.hash).first()).n || 0;
+  const recent = (await env.DB.prepare('SELECT id, answers FROM gen_pages WHERE quiz_id = ? AND qhash = ? ORDER BY id DESC LIMIT 6').bind(quizId, space.hash).all()).results || [];
+  const stale = (await env.DB.prepare('SELECT COUNT(*) AS n FROM gen_pages WHERE quiz_id = ? AND qhash <> ?').bind(quizId, space.hash).first()).n || 0;
+  return {
+    questions: space.qs.map(q => q.question_text),
+    total: space.total, done, remaining: Math.max(0, space.total - done),
+    percent: space.total ? Math.min(100, Math.round(done * 100 / space.total)) : 0,
+    stale,
+    notes: await setting_get(env, 'gen_notes', ''),
+    recent: recent.map(r => ({ id: r.id, summary: String(r.answers || '').slice(0, 160) })),
+  };
+}
+
+// Finds the pre-written page for an attempt. Exact match first; otherwise the page whose answers are closest.
+async function gen_find_for_attempt(env, attempt) {
+  await ensure_gen_table(env);
+  const space = await gen_space(env, attempt.quiz_id);
+  if (!space.qs.length) return '';
+  const progress = attempt.progress || {};
+  const parts = space.qs.map(q => {
+    const o = scoring_find_option(q.options, progress[q.id]);
+    return q.id + '.' + (o ? o.id : 0);
+  });
+  const exact = await env.DB.prepare('SELECT template FROM gen_pages WHERE quiz_id = ? AND sig = ? AND qhash = ?').bind(attempt.quiz_id, parts.join('-'), space.hash).first();
+  if (exact) return exact.template;
+  const rows = (await env.DB.prepare('SELECT id, sig FROM gen_pages WHERE quiz_id = ? AND qhash = ? LIMIT 6000').bind(attempt.quiz_id, space.hash).all()).results || [];
+  let best = null, bestScore = -1;
+  for (const r of rows) {
+    const theirs = r.sig.split('-');
+    let score = 0;
+    for (let i = 0; i < parts.length; i++) if (theirs[i] === parts[i]) score++;
+    if (score > bestScore) { bestScore = score; best = r; }
+  }
+  if (!best || bestScore < Math.ceil(parts.length / 2)) return '';
+  const row = await env.DB.prepare('SELECT template FROM gen_pages WHERE id = ?').bind(best.id).first();
+  return row ? row.template : '';
+}
+
+async function handleAdminGenStats(request, env, ctx) {
+  if (!(await is_admin(request, env, ctx.session))) return jsonResponse({ message: 'Authentication required.' }, 401);
+  const quizId = parseInt(new URL(request.url).searchParams.get('quiz_id'), 10);
+  if (!quizId || !(await quiz_find(env, quizId))) return jsonResponse({ message: 'Choose a quiz.' }, 422);
+  return jsonResponse(await gen_stats(env, quizId));
+}
+
+async function handleAdminGenRun(request, env, ctx) {
+  if (!(await is_admin(request, env, ctx.session))) return jsonResponse({ message: 'Authentication required.' }, 401);
+  let body; try { body = await request.json(); } catch { body = {}; }
+  const quizId = parseInt(body.quiz_id, 10);
+  if (!quizId || !(await quiz_find(env, quizId))) return jsonResponse({ message: 'Choose a quiz.' }, 422);
+  if (!(await gemini_key(env))) return jsonResponse({ message: 'Save your Gemini key first (Settings).' }, 422);
+  await ensure_gen_table(env);
+  const space = await gen_space(env, quizId);
+  space.quizId = quizId;
+  if (!space.qs.length) return jsonResponse({ message: 'This quiz has no choice questions yet. Add your questions first.' }, 422);
+  const count = Math.max(1, Math.min(10, parseInt(body.count, 10) || 5));
+  const todo = await gen_pick_missing(env, space, count);
+  const notes = await setting_get(env, 'gen_notes', '');
+  const results = await Promise.all(todo.map(t => gen_make_one(env, space, t.picks, notes)));
+  let made = 0, failed = 0, error = '';
+  for (let i = 0; i < results.length; i++) {
+    const r = results[i];
+    if (r.template) {
+      const readable = JSON.stringify(todo[i].picks.map(p => p ? p.option_text : '')).slice(0, 1500);
+      await env.DB.prepare('INSERT OR IGNORE INTO gen_pages (quiz_id, qhash, sig, answers, template) VALUES (?, ?, ?, ?, ?)')
+        .bind(quizId, space.hash, todo[i].sig, readable, r.template).run();
+      made++;
+    } else { failed++; error = error || r.error; }
+  }
+  return jsonResponse({ made, failed, error, stats: await gen_stats(env, quizId) });
+}
+
+async function handleAdminGenNotes(request, env, ctx) {
+  if (!(await is_admin(request, env, ctx.session))) return jsonResponse({ message: 'Authentication required.' }, 401);
+  let body; try { body = await request.json(); } catch { body = {}; }
+  const notes = String(body.notes || '').trim().slice(0, GEN_NOTES_MAX);
+  await setting_set(env, 'gen_notes', notes || null);
+  return jsonResponse({ ok: true });
+}
+
+async function handleAdminGenClear(request, env, ctx) {
+  if (!(await is_admin(request, env, ctx.session))) return jsonResponse({ message: 'Authentication required.' }, 401);
+  let body; try { body = await request.json(); } catch { body = {}; }
+  const quizId = parseInt(body.quiz_id, 10);
+  if (!quizId) return jsonResponse({ message: 'Choose a quiz.' }, 422);
+  await ensure_gen_table(env);
+  await env.DB.prepare('DELETE FROM gen_pages WHERE quiz_id = ?').bind(quizId).run();
+  return jsonResponse({ stats: await gen_stats(env, quizId) });
+}
+
+async function handleAdminGenPreview(request, env, ctx, params) {
+  if (!(await is_admin(request, env, ctx.session))) return redirectResponse('/admin/login');
+  await ensure_gen_table(env);
+  const row = await env.DB.prepare('SELECT template FROM gen_pages WHERE id = ?').bind(parseInt(params.id, 10) || 0).first();
+  if (!row) return htmlResponse(view404(env, ctx.session.csrf, null), 404);
+  return htmlResponse(viewOffer({
+    attempt: { attempt_id: 'preview' },
+    lead: { first_name: 'Beatrice' },
+    offer: await offer_settings(env),
+    template: row.template,
+    preview: true,
+    pixelId: '',
+    csrf: ctx.session.csrf,
+  }));
+}
+
+async function handleAdminResponses(request, env, ctx) {
+  const user = await is_admin(request, env, ctx.session);
+  if (!user) return redirectResponse('/admin/login');
+  const quizzes = (await env.DB.prepare('SELECT id, title FROM quizzes ORDER BY id DESC').all()).results || [];
+  return htmlResponse(viewAdminResponses(ctx.session.csrf, user, quizzes));
+}
+
+function viewAdminResponses(csrf, currentUser, quizzes) {
+  const body = `
+<main class="max-w-3xl mx-auto px-4 py-6 space-y-4" x-data="genPage()" x-init="init()">
+  <div>
+    <h2 class="text-xl font-bold">Result responses</h2>
+    <p class="text-sm text-slate-500">After you have written your questions, press the button. Gemini writes a result page for every combination of answers and saves them. When someone finishes the quiz, her page is simply looked up. Gemini is not called again.</p>
+  </div>
+
+  <div class="bg-white rounded-2xl border p-4 space-y-3">
+    <label class="text-sm font-semibold">Quiz</label>
+    <select x-model="quizId" @change="load()" class="w-full rounded-lg border border-slate-300 p-3 bg-white font-semibold">
+      <template x-for="q in quizzes" :key="q.id"><option :value="q.id" x-text="q.title"></option></template>
+    </select>
+    <template x-if="stats">
+      <div class="space-y-2">
+        <p class="text-sm text-slate-600"><span class="font-bold" x-text="stats.questions.length"></span> choice questions count. Text boxes are not part of the combinations.</p>
+        <div class="h-3 rounded-full bg-slate-100 overflow-hidden"><div class="h-full bg-indigo-600" :style="'width:' + stats.percent + '%'"></div></div>
+        <p class="text-sm"><span class="font-bold" x-text="stats.done"></span> of <span class="font-bold" x-text="stats.total"></span> pages written (<span x-text="stats.remaining"></span> left)</p>
+        <p x-show="stats.total > 3000" class="text-xs text-amber-700">That is a lot of combinations. Anyone whose exact answers are not written yet gets the closest written page, so even a part-finished set works.</p>
+        <p x-show="stats.stale > 0" class="text-xs text-amber-700"><span x-text="stats.stale"></span> older pages belong to a previous version of the questions and are no longer used. Use "Start over" to remove them.</p>
+      </div>
+    </template>
+  </div>
+
+  <div class="bg-white rounded-2xl border p-4 space-y-3">
+    <p class="text-sm font-semibold">Extra instructions for Gemini (optional)</p>
+    <textarea x-model="notes" rows="5" maxlength="${GEN_NOTES_MAX}" class="w-full rounded-lg border border-slate-300 p-3 text-sm" placeholder="For example: speak like a close older sister. Mention that she gives a lot and gets tired. Never use the word 'toxic'."></textarea>
+    <button type="button" @click="saveNotes()" class="rounded-lg border px-4 py-2 text-sm font-semibold">Save instructions</button>
+    <p class="text-xs text-slate-500">Changes apply to pages written from now on. To rewrite the old ones, use Start over.</p>
+  </div>
+
+  <div class="bg-white rounded-2xl border p-4 space-y-3">
+    <div class="flex flex-wrap items-center gap-3">
+      <label class="text-sm font-semibold">Pages per press</label>
+      <select x-model="batch" class="rounded-lg border border-slate-300 p-2 bg-white">
+        <option value="3">3</option><option value="5">5</option><option value="8">8</option><option value="10">10</option>
+      </select>
+      <label class="text-sm flex items-center gap-2"><input type="checkbox" x-model="auto"> Keep going until finished</label>
+    </div>
+    <div class="flex flex-wrap gap-2">
+      <button type="button" @click="run()" :disabled="running || !stats || stats.remaining === 0" class="rounded-lg bg-indigo-600 text-white px-4 py-3 text-sm font-semibold disabled:opacity-50" x-text="running ? 'Writing... (this takes a minute)' : 'Generate responses'"></button>
+      <button type="button" x-show="running && auto" @click="stop = true" class="rounded-lg border px-4 py-3 text-sm font-semibold">Stop after this round</button>
+      <button type="button" @click="clearAll()" :disabled="running" class="rounded-lg border border-red-300 text-red-700 px-4 py-3 text-sm font-semibold">Start over</button>
+    </div>
+    <p x-show="msg" x-text="msg" class="text-sm text-emerald-700"></p>
+    <p x-show="err" x-text="err" class="text-sm text-red-600"></p>
+    <p class="text-xs text-slate-500">Each page is one Gemini request. If Gemini says you reached a limit, wait a minute and press again. Pages already written are kept.</p>
+  </div>
+
+  <div class="bg-white rounded-2xl border p-4 space-y-2" x-show="stats && stats.recent.length">
+    <p class="text-sm font-semibold">Latest pages</p>
+    <template x-for="r in (stats ? stats.recent : [])" :key="r.id">
+      <div class="flex items-start justify-between gap-3 border-t pt-2 text-sm">
+        <span class="text-slate-600 break-words min-w-0" x-text="r.summary"></span>
+        <a :href="'/admin/responses/preview/' + r.id" target="_blank" rel="noopener" class="shrink-0 rounded-lg bg-slate-900 text-white px-3 py-1.5 text-xs font-semibold">Preview</a>
+      </div>
+    </template>
+  </div>
+</main>
+<script>
+function genPage(){
+  return {
+    quizzes: ${JSON.stringify(quizzes.map(q => ({ id: q.id, title: q.title }))).replace(/</g, '\\u003c')},
+    quizId: ${quizzes.length ? quizzes[0].id : 'null'},
+    stats: null, notes: '', batch: '5', auto: false, running: false, stop: false, msg: '', err: '',
+    async init(){ if (this.quizId) await this.load(); },
+    async load(){
+      this.err = ''; this.msg = '';
+      try { this.stats = await apiFetch('/api/admin/gen/stats?quiz_id=' + this.quizId); this.notes = this.stats.notes || ''; }
+      catch (e) { this.err = e.message; }
+    },
+    async saveNotes(){
+      try { await apiFetch('/api/admin/gen/notes', { method: 'POST', body: { notes: this.notes } }); showToast('Saved'); }
+      catch (e) { this.err = e.message; }
+    },
+    async run(){
+      if (this.running) return;
+      this.running = true; this.stop = false; this.err = ''; this.msg = '';
+      try {
+        do {
+          const r = await apiFetch('/api/admin/gen/run', { method: 'POST', body: { quiz_id: this.quizId, count: Number(this.batch) } });
+          this.stats = r.stats;
+          this.msg = r.stats.done + ' of ' + r.stats.total + ' written' + (r.failed ? ' (' + r.failed + ' failed this round)' : '') + '.';
+          if (r.failed) { this.err = r.error; break; }
+          if (!r.made) break;
+        } while (this.auto && !this.stop && this.stats.remaining > 0);
+      } catch (e) { this.err = e.message; }
+      this.running = false;
+    },
+    async clearAll(){
+      if (!confirm('Delete every written page for this quiz and start over?')) return;
+      try { const r = await apiFetch('/api/admin/gen/clear', { method: 'POST', body: { quiz_id: this.quizId } }); this.stats = r.stats; this.msg = 'Cleared.'; }
+      catch (e) { this.err = e.message; }
+    }
+  };
+}
+</script>`;
+  return pageLayout({ title: 'Result responses', csrf, body, currentUser });
 }
 
 // ---------------------------------------------------------------------------
@@ -2686,24 +3049,20 @@ const WRITER_OPTIONS = {
 };
 
 const WRITER = {
-  // Sentence about what happened before. Goes after "Based on what you told me, ..."
+  // Opening line, in your own form: "Based on what you told me, your pattern is clear: <past> \u2014 and right now <present>."
   past: {
-    him: `you've been hurt by him before, and that kind of hurt {doesn't just switch off|doesn't disappear on its own|stays with a person much longer than anyone admits}`,
-    other: `someone before him {broke your trust|hurt you badly}, and a part of you {never really got the chance to heal|is still carrying it}`,
-    both: `you've been hurt more than once, by someone before him and by him too, and {that kind of weight adds up|your heart has had to carry a lot}`,
-    none: `you haven't lived through a big betrayal, but the fear of one {sits very close to you|feels very real to you|is already living inside you}`,
+    him: `{you've been hurt before|you've been hurt by him before}`,
+    other: `{you've been hurt before|you've been hurt before, by someone before him}`,
+    both: `{you've been hurt before|you've been hurt more than once}`,
+    none: `{the fear of being hurt is already living inside you|you haven't been through a big betrayal, but the fear of one is already living inside you}`,
   },
-  trigger: {
-    yes: `{Something has changed in your relationship|Something did change between the two of you}, and {you noticed it|your heart noticed it first}.`,
-    unsure: `{You can't even say what has changed|You're not sure what changed}, only that {you feel it|something feels different}.`,
-    no: `{From the outside|On paper}, {nothing big has changed|nothing dramatic has happened}, yet {your mind still won't settle|you still can't switch your thoughts off}.`,
+  present: {
+    distant: `{your mind is telling you the same story is starting again|his distance is giving your mind room to tell you the same story is starting again}`,
+    different: `{your mind is telling you the same story is starting again|the change in him has your mind telling you the same story is starting again}`,
+    unsure: `{your mind is telling you the same story is starting again|even though you can't say why, your mind is telling you the same story is starting again}`,
+    lying: `{something about what he tells you feels hidden, and your mind is asking whether the same story is starting again|what feels hidden has your mind asking whether the same story is starting again}`,
   },
-  reason: {
-    distant: `{He's been distant lately|Lately he has felt distant}, and when someone you love goes quiet, {a heart that has been hurt|a mind that is already on guard} {rushes to fill the silence|fills the silence} {with the worst possible story|with a story that scares you}.`,
-    different: `{He's been behaving differently|Something in the way he behaves has shifted}, and {even a small change|a change that others might not notice} {feels like a warning|feels huge} when {you're already on guard|your trust has been shaken before}.`,
-    unsure: `You {can't quite put your finger on it|don't even know what exactly is wrong}, and {not knowing|that fog} is {its own kind of tiring|exhausting in its own way}.`,
-    lying: `{You feel he has been lying or hiding things|Something he has said or done feels hidden|Something about what he tells you doesn't add up}. {I won't tell you to brush that off|That is not something I'm going to tell you to ignore}, and I won't tell you to panic either.`,
-  },
+  presentTail: { unsure: `{, though you can't say what exactly changed|}`, no: `{, even though nothing has visibly changed|}` },
   skeleton: {
     listen: `{🎧 Tap play, love|🎧 Press play, love|🎧 Before you read on, tap play, love} — {I saw your answers and I want to tell you something first|I went through your answers and there is something I want you to hear first}.`,
     notblind: `{I'm not going to sit here and tell you to just trust him blindly|I won't sit here and tell you to just trust him blindly|I'm not going to tell you to ignore your feelings and trust him blindly}.`,
@@ -2721,13 +3080,13 @@ const WRITER = {
   },
   lyingNote: `{Because if something real is going on, you deserve to see it clearly, not through fear|Because if something real is happening, you deserve clear eyes, not a panicking mind}. {And if some of it is fear, you deserve to know that too|And if part of it is fear from the past, you deserve to know that as well}.`,
   burned: {
-    hurt: `When you've been {burned|hurt} before, a {slow reply|quiet mood|change in his tone} doesn't feel small, it feels like danger.`,
-    none: `When the fear of being betrayed already lives inside you, a {slow reply|quiet mood|change in his tone} doesn't feel small, it feels like danger.`,
+    hurt: `When you've been {burned|hurt} before, a {slow reply|quiet mood|change in his tone} doesn't feel small \u2014 it feels like danger.`,
+    none: `When the fear of being betrayed already lives inside you, a {slow reply|quiet mood|change in his tone} doesn't feel small \u2014 it feels like danger.`,
   },
   reaction: {
     calm: `So you try to {talk to him calmly|stay calm and bring it up|speak to him gently}, but {somewhere along the way|halfway through} it comes out as overthinking, {too many questions and every worry at once|one worry after another}, and you {walk away|end the conversation} feeling {even less heard|more confused than before}.`,
     accuse: `So when the fear gets loud, {it comes out as accusation|you start accusing him}, {not because you want a fight|even though what you really want is peace}, but because {the fear|the hurt} needs somewhere to go.`,
-    ask: `So you keep asking questions, {again and again|over and over}, {trying to confirm|hoping to find out} whether what you feel is true, and {the answer never seems to be enough|no answer ever seems to land}.`,
+    ask: `{So you keep asking questions, {again and again|over and over}, {trying to confirm|hoping to find out} whether what you feel is true, and {the answer never seems to be enough|no answer ever seems to land}.|So you watch last seen. You stare at grey ticks. You replay old conversations looking for proof.}`,
     avoid: `So you {pull away|go quiet|start avoiding him} and wait for him to respond, {hoping he will come to you|testing whether he will notice}, and {the silence only feeds the fear|the waiting only feeds the story}.`,
   },
   reassure: {
@@ -2736,7 +3095,7 @@ const WRITER = {
     disbelieve: `And {even when he explains himself|when he reassures you}, you {find it hard to believe him|don't believe him}, {even when you want to|and you hate that you can't}.`,
     worse: `And when he reassures you, you {actually feel worse|end up feeling worse}, because you start to feel like you're being too much. {You are not too much|You're not too much, love}. {You are carrying something heavy, and it is finding its way out|Something heavy is looking for a way out}.`,
   },
-  panic: `{And even if something really is off, reacting out of panic rarely gets you the truth|Even if something is genuinely off, reacting out of panic rarely brings the truth out}. It usually {leaves you more drained|leaves you worn out} or {pushes things to a breaking point|pushes things closer to a breaking point}.`,
+  panic: `And even if something really is off, reacting out of panic rarely gets you the truth \u2014 it usually {leaves you more drained|leaves you worn out} or {pushes things to a breaking point|pushes things closer to a breaking point}.`,
   care: `If you're here, it's because you care deeply and you want to protect what matters without losing your peace.`,
   wish: {
     expect: `You told me you want to {stop expecting betrayal|stop waiting for the next betrayal}. {That is exactly where this guide begins|This guide was written for exactly that}.`,
@@ -2753,7 +3112,7 @@ const WRITER = {
   bullets: [
     `Separate real warning signs from anxiety-driven overthinking`,
     `Stop checking, chasing, and over-analyzing every quiet moment`,
-    `Approach what's happening with steady clarity instead of fear, and bring it up without starting a fight`,
+    `Approach what's happening with steady clarity instead of fear \u2014 and bring it up without starting a fight`,
   ],
   story: [
     [/last seen|online|whatsapp|read receipt|grey tick|gray tick/i, `You even mentioned {his online activity|the small signs you keep checking}, and I understand how much {those small details|those little signs} can {weigh on you|take over your mind}.`],
@@ -2762,6 +3121,24 @@ const WRITER = {
     [/lie|lied|lying|hiding|hid/i, `You wrote about {lies|dishonesty}, and that {deserves to be taken seriously|is not something to wave away}.`],
   ],
 };
+
+const VOICE_INTRO = '/media/0aa2f6ba11e20dd514f2acc80e6b8ec1';
+const VOICE_CLOSE = '/media/7bda2f47efc51ea595b17fc93ba37812';
+// The two voice notes must be on every offer page. If a page (AI or fallback) lacks one, it is put back.
+function with_voice_notes(t) {
+  t = String(t || '');
+  if (!t.includes(VOICE_INTRO)) {
+    const m = t.match(/\[\/big\]\n\n[^\n]+\n\n/);
+    const note = `[audio url="${VOICE_INTRO}"]\n\n`;
+    t = m ? t.slice(0, m.index + m[0].length) + note + t.slice(m.index + m[0].length) : note + t;
+  }
+  if (!t.includes(VOICE_CLOSE)) {
+    const i = t.search(/\[checkout/i);
+    const note = `[audio url="${VOICE_CLOSE}"]\n\n`;
+    t = i >= 0 ? t.slice(0, i) + note + t.slice(i) : t + '\n\n' + note;
+  }
+  return t;
+}
 
 function compose_offer_page(src) {
   const chosen = (src && src.chosen) || [];
@@ -2786,17 +3163,19 @@ function compose_offer_page(src) {
 
   out.push(`[big]Hi {name}\u{1F497}, I read your answers.[/big]`);
 
-  // Opening: past + now
-  const open = [];
-  if (found.past) open.push(S(`Based on what you told me, ${WRITER.past[found.past]}.`));
-  if (found.trigger) open.push(S(WRITER.trigger[found.trigger]));
-  if (found.reason) open.push(S(WRITER.reason[found.reason]));
-  const story = String(src.story || '');
-  for (const [re, line] of WRITER.story) { if (re.test(story)) { open.push(S(line)); break; } }
-  if (open.length) out.push(open.join(' '));
+  // Opening, in the form of your own page
+  {
+    const past = WRITER.past[found.past] || WRITER.past.him;
+    const present = WRITER.present[found.reason] || WRITER.present.unsure;
+    const tail = found.trigger === 'unsure' ? WRITER.presentTail.unsure : found.trigger === 'no' ? WRITER.presentTail.no : '';
+    const open = [S(`Based on what you told me, your pattern is clear: ${past} \u2014 and right now ${present}${tail}.`)];
+    const story = String(src.story || '');
+    for (const [re, line] of WRITER.story) { if (re.test(story)) { open.push(S(line)); break; } }
+    out.push(open.join(' '));
+  }
 
   out.push(S(WRITER.skeleton.listen));
-  out.push(`[audio url="/media/0aa2f6ba11e20dd514f2acc80e6b8ec1"]`);
+  out.push(`[audio url="${VOICE_INTRO}"]`);
   out.push(S(WRITER.skeleton.notblind));
 
   const wi = WRITER.whatifs[found.reason] || WRITER.whatifs.unsure;
@@ -2808,76 +3187,36 @@ function compose_offer_page(src) {
 
   out.push(`[image url="/media/1b10ce1b67f1569cf67dd3ad02438891"]`);
 
-  const refl = [S(hurt ? WRITER.burned.hurt : WRITER.burned.none)];
-  if (found.reaction) refl.push(S(WRITER.reaction[found.reaction]));
-  if (found.reassure) refl.push(S(WRITER.reassure[found.reassure]));
-  const tail = [S(WRITER.panic)];
-  tail.push(WRITER.care);
-  out.push(`[box]\n${refl.join(' ')}\n\n${tail.join(' ')}\n[/box]`);
+  const mid = [];
+  if (found.reaction) mid.push(S(WRITER.reaction[found.reaction]));
+  if (found.reassure) mid.push(S(WRITER.reassure[found.reassure]));
+  const boxParts = [S(hurt ? WRITER.burned.hurt : WRITER.burned.none)];
+  if (mid.length) boxParts.push(mid.join(' '));
+  boxParts.push(S(WRITER.panic), WRITER.care);
+  out.push(`[box]\n${boxParts.join('\n\n')}\n[/box]`);
 
   out.push(`[big]You don't need more guesswork. You need a calm way to see clearly.[/big]`);
   out.push(S(`That's why I wrote this guide for the woman who feels something isn't sitting right, yet doesn't know how to bring it up or read the signs without spiraling or starting a fight.`));
   out.push(S(`I wrote it because I was you, love. After I was betrayed, I carried that fear into my next relationship and almost destroyed a good man — not because he was cheating, but because I was punishing him for someone else's crime. I had to learn how to tell the difference between fear and a real warning sign.${lying ? ' And if there is something real, this guide teaches you to see that clearly too.' : ''}`));
-  if (found.wish) out.push(S(WRITER.wish[found.wish]));
-  out.push(`Inside, you'll learn how to:`);
   const bullets = [...WRITER.bullets];
   if (found.wish) bullets.unshift(S(WRITER.wishBullet[found.wish]));
-  out.push(`[text color="#8A4A6E"]What you'll get inside:[/text]\n` + bullets.map(b => '- ' + b).join('\n'));
+  out.push(`[text color="#8A4A6E"]Inside, you'll learn how to:[/text]\n\n` + bullets.map(b => '- ' + b).join('\n'));
   out.push(S(`All for [text color="accent"]**{price}**[/text] — {less than a plate of food|about the price of a plate of food|less than a meal out}, for peace of mind you can use right away.`));
   out.push(`[image url="${PROOF_IMAGES[0]}"]`);
   out.push(`[image url="${PROOF_IMAGES[1]}"]`);
-  out.push(`[card]\n[big]{product}[/big]\n\n[audio url="/media/7bda2f47efc51ea595b17fc93ba37812"]\n\n[checkout button="Yes, I want clarity"]\n[/card]`);
+  out.push(`[card]\n[big]{product}[/big]\n\n[audio url="${VOICE_CLOSE}"]\n\n[checkout button="Yes, I want clarity"]\n[/card]`);
   return out.join('\n\n');
 }
 
-function default_offer_template(key, extras) {
-  if (extras && extras.compose) {
-    const composed = compose_offer_page(extras.compose);
-    if (composed) return composed;
-  }
-  const c = PATTERN_COPY[key] || PATTERN_COPY.general;
-  const x = extras || {};
-  const paras = [...c.intro, ...(x.details || []), x.concern, x.secondary].filter(Boolean);
-  return `[big]Hi {name}, I read your answers.[/big]
-
-[lead]You opened up, and I want you to know\u2014what you're feeling is valid. ${c.heading}.[/lead]
-
-${paras.join('\n\n')}
-
-[panel]
-**Something worth understanding**
-
-${c.worth}
-[/panel]
-
-[box]
-**Your first exercise**
-
-${c.exerciseIntro}
-
-${c.exercise.map(l => '- ' + l).join('\n')}
-${c.exerciseAfter ? '\n' + c.exerciseAfter + '\n' : ''}[/box]
-
-[big]You don't need more guesswork.
-You need a calm way to see clearly.[/big]
-
-${c.help}
-
-[button]Yes, I want clarity[/button]
-
-[text color="#8A4A6E"]What you'll get inside:[/text]
-
-- A calm way to tell an old wound from a real problem
-- Clear signs vs. anxious assumptions
-- Gentle scripts to communicate without interrogating
-- A 30-day practice plan, 10 to 15 minutes a day
-
-[price]{price}[/price]
+function default_offer_template() {
+  return `[image url="${OFFER_IMAGE}"]
 
 [card]
-[checkout button="Yes, I want clarity"]
+[big size="21"]{product}[/big]
 
-[center][text size="12"]Instant access \u2022 Read in 15 minutes \u2022 100% private & gentle[/text][/center]
+{price} \u00b7 Instant access
+
+[checkout button="Yes, I want clarity"]
 [/card]`;
 }
 
@@ -2887,7 +3226,7 @@ function offer_page_key(resultCategory) {
 }
 
 async function offer_template(env, key, extras) {
-  return (await setting_get(env, 'offer_page_' + key, '')) || default_offer_template(key, extras);
+  return (await setting_get(env, 'offer_page_' + key, '')) || default_offer_template();
 }
 
 function safe_media_url(url) {
@@ -4889,6 +5228,12 @@ const ROUTES = [
   ['GET',  '/admin/offer/preview/{page}',                    handleAdminOfferPreview],
   ['POST', '/api/admin/offer/save',                          handleAdminOfferSave],
   ['POST', '/api/admin/ai/test',                             handleAdminAiTest],
+  ['GET',  '/admin/responses',                               handleAdminResponses],
+  ['GET',  '/admin/responses/preview/{id}',                  handleAdminGenPreview],
+  ['GET',  '/api/admin/gen/stats',                           handleAdminGenStats],
+  ['POST', '/api/admin/gen/run',                             handleAdminGenRun],
+  ['POST', '/api/admin/gen/notes',                           handleAdminGenNotes],
+  ['POST', '/api/admin/gen/clear',                           handleAdminGenClear],
   ['POST', '/api/admin/media',                               handleAdminMediaUpload],
 
   ['GET',  '/api/quiz/{slug}/questions',                     handleQuestions],
@@ -5177,7 +5522,7 @@ export default {
       }
       const url = new URL(request.url);
       const pathname = url.pathname.replace(/\/+$/, '') || '/';
-      await ensure_seed_quiz(env);
+      // The built-in sample quiz is no longer installed automatically: you write your own questions.
 
       if (request.method === 'POST' && pathname === '/api/paystack/webhook') {
         return await handlePaystackWebhook(request, env);
