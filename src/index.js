@@ -5538,6 +5538,9 @@ export default {
         return await handlePaystackWebhook(request, env);
       }
 
+      if (request.method === 'GET' && pathname === '/privacy') {
+        return await platform.privacyPage(env);
+      }
       if (pathname === '/webhooks/whatsapp') {
         return await platform.handleWebhook(request, env, exec, platformDeps(), url);
       }

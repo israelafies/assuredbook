@@ -297,3 +297,11 @@ test('asking for the book early gives a Paystack page, without counting as a qui
   assert.equal(q('SELECT amount_kobo FROM purchases')[0].amount_kobo, 200000);
   assert.equal(q('SELECT * FROM wa_book_links').length, 1);
 });
+
+test('privacy page is public and shows the contact', async () => {
+  const { env, setting } = makeEnv();
+  setting('wa_privacy_contact', 'email privacy@example.com');
+  const res = await call(env, '/privacy');
+  assert.equal(res.status, 200);
+  assert.match(await res.text(), /privacy@example\.com/);
+});

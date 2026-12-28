@@ -78,6 +78,7 @@ ${msgs.map(m => `<div class="m ${m.direction === 'out' ? 'out' : ''}">${esc(m.bo
 const FIELDS = [
   ['wa_automation', 'AI automation (1 = on, 0 = off)'], ['wa_assistant_instructions', 'Assistant instructions', 'area'], ['wa_sales_instructions', 'Sales instructions', 'area'],
   ['wa_tone', 'Tone'], ['wa_max_reply_chars', 'Maximum reply length (characters)'], ['wa_max_questions', 'Maximum quiz questions (3-8)'], ['wa_link_days', 'Quiz link lifetime (days)'],
+  ['wa_privacy_contact', 'Privacy contact shown on /privacy, e.g. "email you@example.com"'],
   ['wa_book_title', 'Book title'], ['wa_book_author', 'Author'], ['offer_price_naira', 'Price in naira (also used by the website quiz)'],
   ['wa_delay_per_line', 'Reply delay: seconds per line of her message (0 = reply at once)'], ['wa_delay_min', 'Shortest delay (seconds)'], ['wa_delay_max', 'Longest delay (seconds)'],
   ['wa_followups', 'Follow-ups (1 = on, 0 = off)'], ['wa_followup_after_hours', 'Hours of silence before a follow-up (1-20)'], ['wa_template_language', 'Template language code'],

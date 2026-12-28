@@ -3,6 +3,7 @@ import { rateLimited } from './core.js';
 import { verifyHandshake, validSignature } from './whatsapp.js';
 import { storeEvent, processEvents, processReplies, flushOutbox, followUps, retention } from './conversation.js';
 import { scheduleAlarms } from './timer.js';
+export { privacyPage } from './privacy.js';
 export { handleQuizRoute } from './quiz-pages.js';
 export { handleDashboard } from './dashboard.js';
 export { rateLimited };
