@@ -3,6 +3,8 @@
 // Single-file Worker. Requires one D1 binding named DB.
 // ============================================================================
 
+import * as platform from './platform/index.js';
+
 const SESSION_COOKIE = 'quizapp_session';
 const SESSION_TTL_SECONDS = 60 * 60 * 24 * 30;
 const ALLOWED_WEBHOOK_EVENTS = ['quiz.completed'];
@@ -2187,7 +2189,7 @@ function viewPaymentStatus({ purchase, offer, whatsappNumber, pixelId, csrf }) {
     action = `<p class="mt-4">Keep your payment reference below and send it to the seller to receive your book.</p>`;
   } else {
     action = `<a href="" onclick="location.reload();return false" class="mt-6 block rounded-xl text-white font-bold py-4" style="background:#1F6FC9">Check my payment again</a>
-      <a href="/offer/${e(purchase.attempt_id)}" class="mt-4 block underline text-slate-600">I did not pay. Take me back</a>`;
+      ${String(purchase.attempt_id).startsWith('WA-') ? '<p class="mt-4 text-slate-600">To go back, open your private link in WhatsApp again.</p>' : `<a href="/offer/${e(purchase.attempt_id)}" class="mt-4 block underline text-slate-600">I did not pay. Take me back</a>`}`;
   }
 
   const body = `
@@ -5514,8 +5516,16 @@ async function ensure_seed_quiz(env) {
   }
 }
 
+// Existing functions the WhatsApp platform reuses.
+const platformDeps = () => ({ offer_settings, formatNaira, paystack_secret, paystack_request, PATTERN_COPY, AI_SAFETY_RE });
+
+// Wakes the Worker when a delayed WhatsApp reply is due (see wrangler.jsonc).
+export class ReplyTimer extends platform.ReplyTimerBase {
+  constructor(state, env) { super(state, env, platformDeps()); }
+}
+
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, exec) {
     try {
       if (!env.APP_SECRET) {
         return jsonResponse({ message: 'Server misconfigured: APP_SECRET is not set.' }, 500);
@@ -5528,11 +5538,29 @@ export default {
         return await handlePaystackWebhook(request, env);
       }
 
+      if (pathname === '/webhooks/whatsapp') {
+        return await platform.handleWebhook(request, env, exec, platformDeps(), url);
+      }
+      if (pathname.startsWith('/quiz/session/')) {
+        return await platform.handleQuizRoute(request, env, platformDeps(), url);
+      }
+
       const mediaMatch = request.method === 'GET' && pathname.match(/^\/media\/([a-f0-9]{32})$/);
       if (mediaMatch) return await handleMedia(request, env, null, { id: mediaMatch[1] });
 
       const { session, needsRefresh } = await readSession(request, env);
       const ctx = { session: session || freshSession(), needsRefresh: !!needsRefresh };
+
+      if (request.method === 'POST' && pathname === '/admin/login' &&
+          await platform.rateLimited(env, 'login:' + (client_ip(request) || 'local'), 10, 600).catch(() => false)) {
+        return textResponse('Too many sign-in attempts. Wait 10 minutes.', 'text/plain', 429);
+      }
+      if (pathname === '/admin/wa' || pathname.startsWith('/admin/wa/')) {
+        if (!(await verifyCsrf(request, ctx))) return textResponse('Session expired. Reload the page.', 'text/plain', 419);
+        const user = await is_admin(request, env, ctx.session);
+        const res = await platform.handleDashboard(request, env, platformDeps(), url, { user, csrf: ctx.session.csrf });
+        return await writeSessionCookie(res, ctx.session, env);
+      }
 
       const match = matchRoute(request.method, pathname, ROUTES);
       if (!match) {
@@ -5554,11 +5582,13 @@ export default {
       return await writeSessionCookie(response, ctx.session, env);
     } catch (err) {
       console.error('Unhandled error', err && err.stack || err);
-      return jsonResponse({ message: 'Internal error: ' + (err && err.message ? err.message : 'unknown') }, 500);
+      return jsonResponse({ message: 'Internal error. Please try again.' }, 500);
     }
   },
 
   async scheduled(event, env) {
+    try { await platform.cron(env, platformDeps()); }
+    catch (e) { console.error('WhatsApp cron error', e && e.message); }
     try { await retry_capi_purchases(env); }
     catch (e) { console.error('CAPI retry error', e && e.stack || e); }
     try {
