@@ -1,0 +1,5 @@
+.dev.vars
+.env
+backup.sql
+node_modules/
+.wrangler/
